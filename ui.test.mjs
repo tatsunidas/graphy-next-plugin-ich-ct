@@ -74,7 +74,8 @@ test("ライセンスの確認前は、AI ツールは画像を送らない", as
   let sent = false;
   const host = { getTargets: () => [{ kind: "image", modality: "CT" }], compute: { runJob: async () => { sent = true; } } };
   const r = await ui.toolRun(host);
-  assert.equal(r.error, "license-not-acknowledged");
+  assert.equal(r.reason, "license-not-acknowledged");
+  assert.equal("error" in r, false); // 本体が落とす項目は使わない
   assert.equal(sent, false);
 });
 

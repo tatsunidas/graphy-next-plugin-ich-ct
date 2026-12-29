@@ -161,7 +161,11 @@ def restore_labels(lab, offsets):
 
 
 def canonical_flips(geom):
-    """学習時の並び（列が患者の左へ・行が前へ・スライスが頭へ）にするための反転。軸の入れ替えはしない。"""
+    """公式の手順（dcm2niix の出力: 列が患者の左へ・行が前へ・スライスが頭へ）にそろえる反転。軸の入れ替えはしない。
+
+    配布元の学習データセットは行が後ろ向き（DICOM と同じ順）だが、重みは 3 軸とも反転の拡張で学習され、
+    推論でも全反転の平均を取るので、反転の向きは結果にほぼ影響しない。
+    """
     row, col, normal = geom['row'], geom['col'], geom['normal']
     if abs(normal[2]) < np.cos(np.radians(45)):
         raise Refused('not-axial: 軸位断（アキシャル）のシリーズだけに使えます')

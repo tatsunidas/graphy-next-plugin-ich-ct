@@ -207,7 +207,11 @@ def restore_labels(lab, offsets):
 
 
 def canonical_flips(geom):
-    """学習時の並び（列が患者の左へ・行が前へ・スライスが頭へ）にするための反転。軸の入れ替えはしない。"""
+    """公式の手順（dcm2niix の出力: 列が患者の左へ・行が前へ・スライスが頭へ）にそろえる反転。軸の入れ替えはしない。
+
+    配布元の学習データセットは行が後ろ向き（DICOM と同じ順）だが、重みは 3 軸とも反転の拡張で学習され、
+    推論でも全反転の平均を取るので、反転の向きは結果にほぼ影響しない。
+    """
     row, col, normal = geom['row'], geom['col'], geom['normal']
     if abs(normal[2]) < np.cos(np.radians(45)):
         raise Refused('not-axial: 軸位断（アキシャル）のシリーズだけに使えます')
@@ -716,16 +720,30 @@ export function licenseAcknowledged(storage = globalThis.localStorage) {
   try { return storage?.getItem(LICENSE_KEY) === "1"; } catch { return false; }
 }
 
+/** 3 分類を合わせた体積が最も大きいスライスへ移動する。並びの向きが分からなければ移動しない。 */
+export async function jumpToPeak(host, target, result) {
+  const k = peakSlice(result.labels, result.vol.dims);
+  if (k === null || !host.goTo || !host.getPixelData) return null;
+  const first = await host.getPixelData(target.tileId, { sliceIndex: 0 });
+  const orient = stackOrientation(first, target.sliceCount, result.vol);
+  if (!orient) return null;
+  const sliceIndex = orient === "reverse" ? result.vol.dims[2] - 1 - k : k;
+  host.goTo(target.tileId, { sliceIndex });
+  return { k, sliceIndex };
+}
+
 export async function toolRun(host) {
   const target = (host.getTargets?.() ?? []).find((t) => t.kind === "image");
-  if (!target) return { ok: false, error: "no-image" };
+  if (!target) return { ok: false, reason: "no-image" };
   if (!licenseAcknowledged()) {
-    return { ok: false, error: "license-not-acknowledged", hint: "利用者が「解析」メニューからこのプラグインを開き、モデルのライセンスを確認してください" };
+    return { ok: false, reason: "license-not-acknowledged", hint: "利用者が「解析」メニューからこのプラグインを開き、モデルのライセンスを確認してください" };
   }
   const result = await analyze(host, target);
-  if (!result.ok) return { ok: false, error: result.cancelled ? "declined" : "failed", detail: String(result.error).slice(0, 300) };
+  // 本体は外部の AI へ返す結果から error を落とす（自由な文章に患者名が入り得る）。返すのは短いコードだけ
+  if (!result.ok) return { ok: false, reason: result.cancelled ? "declined" : "failed", code: /^[a-z0-9-]{1,40}/.exec(String(result.code ?? ""))?.[0] ?? null };
   const shown = await showResult(host, target, result);
   if (shown?.ok) shownIds.push(shown.segmentationId);
+  await jumpToPeak(host, target, result);
   const s = result.summary;
   const r1 = (v) => Math.round(v * 10) / 10;
   return {
@@ -740,7 +758,7 @@ export async function toolRun(host) {
 }
 
 export function toolUndo(host) {
-  if (typeof host.removeLabelVolume !== "function") return { ok: false, error: "unsupported-host" };
+  if (typeof host.removeLabelVolume !== "function") return { ok: false, reason: "unsupported-host" };
   let removed = 0;
   const left = [];
   for (const id of shownIds) {
@@ -780,7 +798,7 @@ export async function activate(host) {
     for (const c of kids) e.append(c);
     return e;
   };
-  const note = "font-size: 11px; color: #52606d";
+  const note = "font-size: 12px; opacity: 0.85"; // 本体の窓の文字色を引き継ぐ（窓は暗色）
   const warnBox = "font-size: 12px; color: #6b3a00; background: #fdf0e3; border: 1px solid #e0b884; border-radius: 4px; padding: 4px 8px";
   const isCt = String(target.modality).toUpperCase() === "CT";
   const ack = el("input", { type: "checkbox", testid: "ich-license-ack", checked: licenseAcknowledged() });
@@ -842,7 +860,7 @@ export async function activate(host) {
       renderSaveRow(result);
       state.shown = await showResult(host, target, result);
       if (state.shown && !state.shown.ok) saved.textContent = `ROI マネージャに読み込めませんでした: ${state.shown.error}`;
-      await jumpToPeak(result);
+      state.lastGoTo = await jumpToPeak(host, target, result);
       const run = result.run;
       setStatus(`できました（${run.stages?.done ?? "?"} 秒・${run.gpu ?? run.device}）`);
     } catch (e) {
@@ -852,17 +870,6 @@ export async function activate(host) {
       busy(false);
     }
   });
-
-  async function jumpToPeak(result) {
-    const k = peakSlice(result.labels, result.vol.dims);
-    if (k === null || !host.goTo || !host.getPixelData) return;
-    const first = await host.getPixelData(target.tileId, { sliceIndex: 0 });
-    const orient = stackOrientation(first, target.sliceCount, result.vol);
-    if (!orient) return;
-    const sliceIndex = orient === "reverse" ? result.vol.dims[2] - 1 - k : k;
-    state.lastGoTo = { k, sliceIndex };
-    host.goTo(target.tileId, { sliceIndex });
-  }
 
   function renderTable(result) {
     const s = result.summary;
