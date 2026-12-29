@@ -1,12 +1,29 @@
 {
-  "id": "my-plugin",
-  "name": "My Plugin",
+  "id": "vis-ich-ct",
+  "name": "脳出血 CT セグメンテーション",
   "version": "0.1.0",
-  "engines": { "graphy": ">=0.1.0", "os": ["win32", "darwin", "linux"] },
-  "description": "A GRAPHY-Next plugin created from the template.",
-  "author": "Your Name",
-  "homepage": "https://github.com/OWNER/REPO",
-  "license": "MIT",
-  "contributes": ["viewer2d.menu", "mainscreen.menu"],
-  "ui": "ui.js"
+  "engines": { "graphy": ">=0.11.1", "os": ["win32", "darwin", "linux"] },
+  "description": "Segment intracerebral hemorrhage, intraventricular hemorrhage and perihematomal edema on non-contrast head CT with the published IIPS nnU-Net model (Wu et al., Radiology Advances 2026) on a GPU such as Google Colab, after gantry-tilt correction. Volumes are measured by GRAPHY-Next; results can be saved as DICOM SEG, SR and CSV. The model is not bundled and is for non-commercial research. Research use only - not a diagnostic device.",
+  "author": "Visionary Imaging Services, Inc.",
+  "homepage": "https://github.com/tatsunidas/graphy-next-plugin-ich-ct",
+  "license": "AGPL-3.0-or-later",
+  "contributes": ["viewer2d.menu.analysis"],
+  "category": "ai",
+  "ui": "ui.js",
+  "permissions": ["remote-compute", "ai-tools"],
+  "aiTools": [
+    {
+      "name": "ich_segment_run",
+      "description": "Segment intracerebral hemorrhage (ICH), intraventricular hemorrhage (IVH) and perihematomal edema (PHE) on the displayed non-contrast head CT and return their volumes in mL. The image is sent to a compute endpoint only after the user approves on a separate screen. Research use only.",
+      "effect": "write",
+      "timeoutSec": 900,
+      "parameters": { "type": "object", "properties": {}, "required": [] }
+    },
+    {
+      "name": "ich_segment_undo",
+      "description": "Remove the ICH/IVH/PHE labels that this plugin added.",
+      "effect": "write",
+      "parameters": { "type": "object", "properties": {}, "required": [] }
+    }
+  ]
 }

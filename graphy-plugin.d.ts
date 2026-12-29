@@ -18,10 +18,8 @@
  * 本体の解析機能と並ぶ位置なので、**本体が区切り線と「（プラグイン）」の印を付ける**
  * — プラグイン側で名前に「プラグイン」と入れる必要はない（二重に出る）。
  *
- * <p>`viewer2d.xa3d` は **3D QCA のダイアログの中**にボタンとして出す（**H63・0.3.7 以降**）。
- * ダイアログは全画面の背景を持ちメニューを押せないので、「再構成を見ながら解析を掛ける」
- * （QFR など）にはこの面が要る。押してもダイアログは閉じない。host の中身は `viewer2d.menu` と同一。
- * 旧本体はこの面を知らないだけで、宣言しても害は無い（`contributes` で絞るだけ）。
+ * <p>`viewer2d.xa3d` は、本体の 3D QCA ダイアログ（H63・0.3.7 以降）の中に出す面だった。3D QCA はプラグインへ移ったので
+ * **本体はこの面をどこにも出さない**。宣言しても害は無い（読み込めるが現れない）。型は旧プラグインの宣言を読めるよう残している。
  */
 export type PluginSurface =
   | "viewer2d.menu"
@@ -125,6 +123,10 @@ export interface ViewerViewState {
   tileId: string;
   windowCenter: number;
   windowWidth: number;
+  /** この窓を誰が決めたか（DICOM・自動・手動・同期・プラグイン）。古い本体・動画では無い。 */
+  windowSource?: "header" | "computed" | "user" | "sync" | "plugin";
+  /** 当たっている階調関数（線形・SIGMOID・DICOM の VOI LUT の表）。古い本体・動画では無い。 */
+  voiFunction?: "LINEAR" | "SIGMOID" | "VOI_LUT";
   /** 校正済み画素値の単位（CT は "HU"、無ければ ""）。 */
   unit: string;
   /** 適用中の LUT 名（LUT ダイアログの名前。例 "10_Percent"）。グレースケール（未適用）なら null。 */
@@ -196,6 +198,18 @@ export interface AnalysisResultInput {
   title: string;
   /** 計測値。**丸めは渡す側の責任**（表示と保存でずれないように）。 */
   metrics: { label: string; value: string; unit?: string }[];
+  /**
+   * 多列の表（病変ごとの 1 行など。2 列の `metrics` では比べにくいもの）。`metrics` の後ろに、
+   * 表ごとに太字の見出しと Markdown の表で出る。**セルの文字列は渡す側が整える**（画面の表と同じ文字列を渡す）。
+   *
+   * <p>host は、各行の長さが `columns` と同じか・列名が空でないか、を検査して拒否する。
+   * 上限は表 8 個・1 表 100 行・20 列（本文を埋め尽くさないための枠）。セルの `|` は host が `\|` に、
+   * 改行は空白にする。
+   *
+   * <p>🔴 **古い本体は `tables` を黙って捨てる**。`host.getAngioReportFeatures?.()` に `"analysis.tables"` が
+   * 含まれるときだけ付けること（無ければ付けず、表が入らないことを利用者に見せる）。
+   */
+  tables?: { title: string; columns: string[]; rows: string[][] }[];
   /** 出自（校正の経路・手修正・アルゴリズム）。 */
   provenance: { label: string; value: string }[];
   /** 限界・注意。**1 つ以上必須**。 */
@@ -285,6 +299,56 @@ export interface AngioQcaReport {
   percentDiameterStenosis: number;
   percentAreaStenosis: number;
   lesionLength: number;
+  /**
+   * 区間の中の病変の一覧（任意）。あれば SR の末尾に「病変の一覧」の枠が足される
+   * （上の MLD などの既存の枠は変わらない）。病変ごとに値・有意性・由来と、近位端・遠位端・最狭窄点の
+   * 位置（弧長と、画像上の点）が入る。画像上の点は 0 起点の画素 index で渡す（本体が画素の中心にして書く）。
+   *
+   * <p>🔴 本体は次を**検査して拒否する**（400。SR は作られない）: 主病変（`primary`）がちょうど 1 つ／
+   * 主病変の `mld`・`rvd`・`pds`・`pas`・`lesionLength` が上の値と小数 3 桁で一致／`number` が 1 からの連番／
+   * `unit` が上の `unit` と同じ。
+   *
+   * <p>🔴 **古い本体は `lesions` を黙って捨てる**。`host.getAngioReportFeatures?.()` に `"qca.lesions"` が
+   * 含まれるときだけ付けること。
+   */
+  lesions?: AngioQcaLesion[] | null;
+  /** 病変の検出の条件（任意）。一覧の枠に文字で残る。 */
+  lesionDetection?: {
+    alpha?: number | null;
+    threshold?: number | null;
+    n?: number | null;
+    dist?: number | null;
+    /** 利用者が外した病変の数。 */
+    removedByUser?: number | null;
+  } | null;
+}
+
+/** 病変 1 つ分（`AngioQcaReport.lesions` の要素）。数値の意味と単位は `AngioQcaReport` と同じ。 */
+export interface AngioQcaLesion {
+  /** 近位から 1 始まりの連番。 */
+  number: number;
+  primary: boolean;
+  /** `"significant"`（有意）または `"reference"`（参考）。 */
+  significance: string;
+  /** `"Automatic"` / `"User-specified"` / `"User-modified automatic"` など。 */
+  origin: string;
+  touchesEnd: boolean;
+  /** `"mm"` または `"px"`。省略は `AngioQcaReport.unit` と同じ。違う単位は拒否される。 */
+  unit?: string | null;
+  mld: number;
+  rvd: number;
+  /** %DS。 */
+  pds: number;
+  /** %AS。 */
+  pas: number;
+  lesionLength: number;
+  /** `position` は中心線に沿った弧長（`unit` と同じ）、`column`・`row` は 0 起点の画素 index。 */
+  proximal: { position: number; column: number; row: number };
+  distal: { position: number; column: number; row: number };
+  minimum: { position: number; column: number; row: number };
+  /** 最狭窄点の決め方（利用者が指定した点なら、その旨と区間の最小）。 */
+  minimumSource?: string | null;
+  manualCorrection?: string | null;
 }
 
 /** QVA（末梢・脳血管）。狭窄に加えて拡張（瘤）を持てる。 */
@@ -414,6 +478,8 @@ export interface VesselSegment {
   diameterMm: (number | null)[];
   /** 近位側の区間 id。根なら null。 */
   parentId: string | null;
+  /** 表示名（"LAD" など。プラグインが決める。本体は解釈しない）。無ければ `id` を出す。 */
+  name?: string;
 }
 
 /** 空間校正の状態。近似には近似と書くために要る。**H11**。 */
@@ -427,8 +493,9 @@ export interface VesselCalibration {
   /**
    * 径の測り方。半値法と密度計測では絶対値が 10% 以上違い、断面積はその 2 乗で効く。
    * 2 方向で違えば "mixed"（断面積はどちらの意味でもない）。分からなければ null。
+   * CT（マスクの幾何）は "mask-equivalent-area"（直交断面の面積から等価径）か "mask-min-width"（断面の最小幅）。
    */
-  diameterMethod: "half-max" | "densitometric" | "mixed" | null;
+  diameterMethod: "half-max" | "densitometric" | "mask-equivalent-area" | "mask-min-width" | "mixed" | null;
 }
 
 /** この数字がどこから来たか。注記を書くための材料。**H11**。 */
@@ -469,7 +536,7 @@ export interface VesselOrientation {
  * 🔴 **本体は FFR を計算しない。** 流体解析・学習モデルはプラグインの担当で、
  * 本体はモデルを渡し、返ってきた値を色で見せるだけ。
  */
-export interface VesselModel {
+export interface XaVesselModel {
   /** セッション内の鍵。🔴 本体の URL（ポート）を含み、**起動し直すと変わる**。保存の鍵にしない。 */
   runId: string;
   /**
@@ -485,13 +552,47 @@ export interface VesselModel {
   segments: VesselSegment[];
   calibration: VesselCalibration;
   provenance: VesselProvenance;
+  /** このモデルを登録したプラグイン（`registerVesselModel`）。本体の 3D QCA が作ったモデルには無い。 */
+  producer?: { pluginId: string; pluginName: string; version: string };
   at: number;
 }
+
+/**
+ * CT 由来のモデルの出自（`kind: "ct-vessel"`）。どの画像のどのマスクから、どの解像度で作ったかを言えるだけの材料。
+ * 🔴 径はマスクの作り方（プラグイン）に依存し、**ボクセル間隔より細い血管の径は測れない**。本体は閾値を持たないので、
+ * `voxelSpacingMm` と `calibration.diameterMethod` を読み手が見ること。
+ */
+export interface CtVesselProvenance {
+  studyUid: string;
+  seriesUid: string;
+  /** 元ボリュームの FrameOfReferenceUID。無ければ null（同じ `seriesUid` の中だけで重ねられる）。 */
+  frameOfReferenceUid: string | null;
+  sopUids?: string[];
+  /** 元ボリュームの間隔 [mm]。正の有限値 3 つ。 */
+  voxelSpacingMm: [number, number, number];
+  /** 中心線・径の元になったマスクの出所。 */
+  maskOrigin: { type: "plugin" } | { type: "roi"; roiUids: string[] } | { type: "seg"; sopInstanceUid: string };
+  /** 多位相 CT の位相。 */
+  phase?: { c?: number; t?: number };
+}
+
+/** CT 由来の 3D 血管モデル（`kind: "ct-vessel"`）。`XaVesselModel` と同じ形で、`kind` と `provenance` だけが違う。 */
+export type CtVesselModel = Omit<XaVesselModel, "kind" | "provenance"> & {
+  kind: "ct-vessel";
+  provenance: CtVesselProvenance;
+};
+
+/**
+ * 登録簿の 3D 血管モデル（XA または CT）。`host.getVesselModel()` の戻り。**H11**。
+ * 🔴 **`kind` で見分けること。** `provenance` の形が違う（XA は角度・再投影誤差、CT は系列・間隔・マスクの出所）。
+ * `getVesselModel()`（`runId` 省略）は「最も新しいもの」なので、XA と CT が混ざると CT が返りうる。
+ */
+export type VesselModel = XaVesselModel | CtVesselModel;
 
 /** `host.listVesselModels()` の 1 件（点列を含まない要約）。**H11**。 */
 export interface VesselModelSummary {
   runId: string;
-  kind: "xa-qca3d" | "xa-bifurcation3d";
+  kind: "xa-qca3d" | "xa-bifurcation3d" | "ct-vessel";
   label: string;
   segmentCount: number;
   pointCount: number;
@@ -522,6 +623,20 @@ export interface VesselAnalysisInput {
   /** 提供元の免責文。**そのまま画面に出る**（本体は要約も書き換えもしない）。 */
   disclaimer?: string;
 }
+
+/** `host.registerVesselModel()` に渡すモデル。`runId` / `at` / 出自は host が決めるので含まない。 */
+export type VesselModelInput =
+  | (Omit<XaVesselModel, "runId" | "at" | "producer"> & {
+      /** 同じ鍵で登録し直すと置き換わる。1〜200 文字。 */
+      runKey: string;
+    })
+  | (Omit<CtVesselModel, "runId" | "at" | "producer"> & {
+      /** 同じ鍵で登録し直すと置き換わる。1〜200 文字。 */
+      runKey: string;
+    });
+
+/** `host.registerVesselModel()` の戻り。 */
+export type RegisterVesselModelResult = { ok: true; runId: string } | { ok: false; error: string };
 
 /** `host.putVesselAnalysis()` の戻り。 */
 export interface VesselAnalysisResult {
@@ -591,6 +706,88 @@ export interface XaCine {
   uniform: boolean;
 }
 
+/**
+ * XA の**投影幾何**。`host.getXaGeometry()` の戻り。**H41**。
+ *
+ * <p>2 方向のアンギオを対応付ける・3D に再構成するのに要る。座標系は患者 LPS（mm）。
+ * 角度は DICOM の `PositionerPrimaryAngle (0018,1510)` / `PositionerSecondaryAngle (0018,1511)` のまま（度）。
+ *
+ * <p>🔴 **読めないときは `geometry` が null で、理由が `missing` に入る。** 0 や既定値で埋めない。
+ * `imagerSpacingMm` は**検出器面**の値で、`SpatialCalibration` の校正済み mm/px とは別物
+ * （3D 再構成は校正値を使わない）。
+ *
+ * <p>⚠️ 主点は**画像中心と仮定**している（`FieldOfView*` による切り出しや装置側の回転・反転があるとずれる）。
+ * dataSet が**プリウォーム前**なら `missing` は `"noDataSet"`。シネを一度開けば温まる。
+ */
+export interface XaGeometry {
+  tileId: string;
+  imageId: string;
+  /** 読んだフレーム（0 origin）。 */
+  frameIndex: number;
+  geometry: XaViewGeometry | null;
+  missing: "noDataSet" | "noAngles" | "noDistances" | "noImagerSpacing" | "noImageSize" | null;
+  /** 角度がフレームごとに変わる収集（回転 DSA など）か。 */
+  perFrameAngles: boolean;
+}
+
+/** `host.readXaSeries()` の戻り。**H42**。 */
+export interface XaSeriesInfo {
+  seriesUid: string;
+  studyUid: string;
+  sopInstanceUid: string;
+  /** シリーズのインスタンス数。 */
+  instanceCount: number;
+  /**
+   * シリーズのショット（インスタンス）の一覧。2D ビューアの「ショット」と同じ並び（InstanceNumber → SOPInstanceUID）。
+   * `ref.sopInstanceUid` に入れて、別のショットを読める。古い本体は返さない（undefined）。
+   */
+  shots?: { sopInstanceUid: string; instanceNumber: number | null }[];
+  /** 読んだインスタンス（`sopInstanceUid`）のフレーム数。タグから読めなければ null（1 で埋めない）。 */
+  frameCount: number | null;
+  rows: number | null;
+  cols: number | null;
+  geometry: XaViewGeometry | null;
+  missing: "noDataSet" | "noAngles" | "noDistances" | "noImagerSpacing" | "noImageSize" | null;
+  perFrameAngles: boolean;
+  /**
+   * 撮影情報（fps の決め方は `getXaCine` と同じ）。読めなければ null。古い本体は返さない（undefined）。
+   * `fpsSource === "default"` は測定値ではない。
+   */
+  cine?: {
+    numberOfFrames: number;
+    fps: number;
+    fpsSource: "frameTimeVector" | "frameTime" | "cineRate" | "recommendedDisplayFrameRate" | "default";
+    frameStartTimesMs: number[];
+    uniform: boolean;
+  } | null;
+}
+
+/** `host.readXaSeriesFrame()` の戻り。**H42**。 */
+export interface XaSeriesFrame {
+  seriesUid: string;
+  frameIndex: number;
+  rows: number;
+  cols: number;
+  /** 校正済みの画素（行優先）。表示 W/L は掛かっていない。 */
+  data: Float32Array;
+  unit: string;
+}
+
+export interface XaViewGeometry {
+  /** 一次角 [度]（LAO/RAO）。 */
+  primaryAngleDeg: number;
+  /** 二次角 [度]（CRA/CAU）。 */
+  secondaryAngleDeg: number;
+  /** 線源〜検出器 [mm]。 */
+  sidMm: number;
+  /** 線源〜等中心 [mm]。 */
+  sodMm: number;
+  /** 検出器面のピクセル間隔 [行, 列] [mm]。 */
+  imagerSpacingMm: [number, number];
+  /** 主点 [x, y] [px]。 */
+  principalPoint: [number, number];
+}
+
 /** `getPixelData` の任意指定。**0.1.9 以降**。 */
 export interface PixelDataOptions {
   /**
@@ -627,6 +824,13 @@ export interface PixelData {
    * DICOM SliceThickness (0018,0050) mm。無ければ null（間隔で代用しない）。**0.1.12 以降**。
    */
   sliceThickness: number | null;
+  /**
+   * このスライスの患者座標の位置（ImagePositionPatient・LPS mm）。無ければ null。
+   * **タイルのスライス番号（`sliceIndex`）と、`loadVolume` が返すボリュームの z 添字は同じとは限らない**
+   * （ボリュームは位置の昇順、タイルは本体のレイアウト順。NM 多フレームのように位置が減る順だと完全な逆順）。
+   * 2 つを突き合わせるときは、この `ipp` と `loadVolume` の `ipp`・`sliceStep` から**位置で**対応づけること。
+   */
+  ipp: [number, number, number] | null;
 }
 
 /** `showOverlay` に渡す値マップ。**0.1.9 以降**。 */
@@ -646,6 +850,8 @@ export interface Overlay {
 
 /** `saveDerivedSeries` に渡す保存要求。**0.1.9 以降**。 */
 export interface DerivedSeriesRequest {
+  /** 結果を AI などで計算したときの来歴（次の版以降）。 */
+  algorithm?: PluginAlgorithm;
   /** 新シリーズの説明。保存時に本体が `[Plugin] ` 接頭辞を付ける。 */
   seriesDescription: string;
   /**
@@ -668,6 +874,20 @@ export interface DerivedSeriesRequest {
    * CT のマスクなら空気の `-1000` が素直。指定した値は DICOM の `PixelPaddingValue` にも書かれる。
    */
   background?: number;
+  /**
+   * DiffusionBValue (0018,9087) として書く b 値（s/mm²、0 以上の有限値）。**省略すると書かない**。
+   * 元シリーズの b 値は引き継がない（派生画素の b 値を知っているのはプラグインだけ。例: computed DWI の目標 b 値）。
+   * **0.6.0 以降**。
+   */
+  diffusionBValue?: number;
+  /**
+   * 保存するシリーズの表示の窓（WindowCenter/Width）。**保存する値（`unit` 換算後の実際の量）での窓**を渡す
+   * （例: ADC を mm²/s で保存するなら 0.0015 / 0.003）。**省略すると窓は書かず**、ビューアが値域から決める。
+   * 窓は `VOILUTFunction = LINEAR_EXACT`（範囲 = 中心 ± 幅/2）として書かれる（DICOM 既定の LINEAR は幅 1 未満で上下が逆転するため）。
+   * 元シリーズの窓は引き継がない（元画像とは別の量なので、元の窓だと値域が合わず真っ黒になる）。
+   * `width` は 0 より大きい有限値、`center` も有限値であること。**この項目を含む版（0.6.0 の次）以降**。
+   */
+  window?: { center: number; width: number };
 }
 
 /** 保存結果。`cancelled` はユーザーが確認ダイアログで拒否した場合。**0.1.9 以降**。 */
@@ -719,6 +939,69 @@ export interface ViewerRoiMeasurements {
   unit?: string;
 }
 
+/** `host.getRois3d()` の要素。座標はすべて患者 LPS の mm。 */
+export type PluginRoi3d = PluginSolidRoi3d | PluginRulerRoi3d;
+
+interface PluginRoi3dBase {
+  id: string;
+  label: string | null;
+  visible: boolean;
+  studyUid: string | null;
+  seriesUid: string | null;
+  patientKey: string | null;
+}
+
+export interface PluginSolidRoi3d extends PluginRoi3dBase {
+  kind: "solid";
+  shape: "box" | "ellipsoid";
+  /** 中心 [x,y,z] mm。 */
+  center: [number, number, number];
+  /** X,Y,Z の全長 mm（半径ではない）。 */
+  size: [number, number, number];
+  volumeMl: number;
+}
+
+export interface PluginRulerRoi3d extends PluginRoi3dBase {
+  kind: "ruler3d";
+  a: [number, number, number];
+  b: [number, number, number];
+  /** 端点から導いた値（保存値ではない）。 */
+  distanceMm: number;
+}
+
+/**
+ * ラベルマップ（Wand・ブラシ等で作ったマスク）のセグメント 1 件。`host.listSegments()` の要素。**H80・本体の次の版以降**。
+ * 注釈ではないので `getRois()` には出ない。
+ */
+export interface ViewerSegment {
+  tileId: string;
+  /** `loadSegmentMask` に渡す。 */
+  segmentationId: string;
+  /** セグメント番号（1 以上）。 */
+  segmentIndex: number;
+  /** ROI マネージャのマスクの名前。付いていなければ null。 */
+  label: string | null;
+  /** セグメントの名前。付いていなければ null。 */
+  segmentLabel: string | null;
+}
+
+/** `host.loadSegmentMask()` が返すマスクの 1 スライス。 */
+export interface ViewerSegmentSlice {
+  /** タイルのスタック上のスライス番号（`getRois` の `sliceIndex` と同じ）。 */
+  sliceIndex: number;
+  sopInstanceUid: string | null;
+  /** cols×rows の 0/1（行優先）。 */
+  data: Uint8Array;
+}
+
+/** 1 セグメントのマスク。前景のあるスライスだけ（疎）。 */
+export interface ViewerSegmentMask {
+  cols: number;
+  rows: number;
+  voxelCount: number;
+  slices: ViewerSegmentSlice[];
+}
+
 /**
  * ユーザーが描いた ROI（計測・幾何注釈）1 件。`host.getRois()` の要素。**0.1.9 以降**。
  *
@@ -753,6 +1036,11 @@ export interface ViewerRoi {
   t: number;
   /** 頂点（画像画素座標。x=列, y=行, 0 始まり・サブピクセル可）。 */
   points: Array<[number, number]>;
+  /**
+   * 頂点の**患者 LPS（mm）**（`points` と同じ頂点・同じ順）。位置合わせの結果で別の時点へ写す入力（`projectPoints`）。
+   * **幾何（IPP・IOP）の無い画像（XA など）では `undefined`**（そこの world は患者座標ではない）。
+   */
+  verticesLps?: Array<[number, number, number]>;
   /** 面内画素間隔 [列方向(x), 行方向(y)] mm。不明な軸は null。 */
   spacing: [number | null, number | null];
   measurements: ViewerRoiMeasurements;
@@ -766,6 +1054,11 @@ export interface ViewerRoi {
 export interface PluginSeriesRef {
   seriesUid: string;
   studyUid?: string;
+  /**
+   * `readXaSeries` / `readXaSeriesFrame`（H42）だけが見る。読むインスタンス（XA の「ショット」）。省略は先頭のショット。
+   * 指した SOP がシリーズに無ければ null（先頭に替えない）。一覧は `readXaSeries` の `shots`。古い本体は無視する。
+   */
+  sopInstanceUid?: string;
   /** 多次元シリーズのチャンネル / 時相（既定 0）。 */
   c?: number;
   t?: number;
@@ -781,6 +1074,14 @@ export interface PluginVolumeGrid {
   indexToWorld: number[];
   /** その逆行列。 */
   worldToIndex: number[];
+}
+
+/** `projectPoints` が返す 1 点。 */
+export interface PluginProjectedPoint {
+  /** 写した先の患者 LPS（mm）。変換が点を返せなければ NaN（0 や端へ丸めない）。 */
+  lps: [number, number, number];
+  /** `target` 格子の外か。`target` を渡さなかったときは省略。座標が NaN のときは `true`。 */
+  outOfFov?: boolean;
 }
 
 /**
@@ -871,6 +1172,21 @@ export interface PluginWindowHandle {
   setCloseGuard?(fn: (() => string | null) | null): void;
   /** H52: この窓を最前面へ出す（同じものを 2 枚開かず、開いている窓を見せるときなど）。 */
   focus?(): void;
+  /**
+   * 窓を画面いっぱいに広げる（**0.6.9 以降**。古い本体には無い＝呼ぶ前に有無を確かめる）。最小化中なら先に戻す。
+   * タイトルバーの □・ダブルクリックでも同じ状態になる。
+   */
+  maximize?(): void;
+  /** 最大化・最小化を解いて、元の位置と大きさに戻す（**0.6.9 以降**）。通常の状態なら何もしない。 */
+  restore?(): void;
+  /** 窓を隠して、画面の下端に札を出す（**0.6.9 以降**）。札を押すと戻る。窓の DOM・処理は保たれる。 */
+  minimize?(): void;
+  /** いま最大化されているか（**0.6.9 以降**）。 */
+  readonly maximized?: boolean;
+  /** いま最小化されているか（**0.6.9 以降**）。 */
+  readonly minimized?: boolean;
+  /** 最大化・解除のたびに呼ばれる。利用者がタイトルバーで操作したときも（**0.6.9 以降**）。 */
+  onMaximizedChange?(listener: (maximized: boolean) => void): void;
 }
 
 export interface PluginWindowOptions {
@@ -1123,6 +1439,181 @@ export interface PluginCurveFrame {
   arcLengthMm: number;
 }
 
+/** {@link Viewer2DPluginHost.openTransientSeries} の引数。**次の本体の版以降**。 */
+export interface PluginTransientSeriesSpec {
+  /** タイルの見出しに出す名前（本体が「[Plugin <名前>] <label>（未保存）」の形にする）。 */
+  label: string;
+  /** 幾何（スライス数・位置・向き）を借りるタイル。省略時は対象の先頭タイル。 */
+  referenceTileId?: string;
+  /**
+   * 表示するマップ（ADC・cDWI など）。**C 次元に並ぶ**（スライダーでマップを切り替える）。
+   * 全マップのスライス数は参照タイルのスタックと 1:1 で、`dims` は互いに等しいこと。
+   * `window` は必須（無いと元の画像の窓が当たって何も見えない）。
+   */
+  maps: Array<{
+    name: string;
+    volume: PluginValueVolume;
+    window: { center: number; width: number };
+    /** 本体の LUT 名（例 "Hot_Iron"）。省略/null はグレースケール。 */
+    colormap?: string | null;
+  }>;
+  /** 最初に出すマップ（C）。既定 0。 */
+  initialC?: number;
+  /** 最初に出すスライス（Z）。 */
+  initialZ?: number;
+  /** 画像の右側に値のスケールバーを出す。既定 true。 */
+  scaleBar?: boolean;
+}
+
+/** {@link Viewer2DPluginHost.openTransientSeries} の戻り。タイルを閉じる・見え方を変える・状態を聞く。**次の本体の版以降**。 */
+export interface PluginTransientSeriesHandle {
+  readonly tileId: string;
+  /** タイルが閉じたら true（× ・患者を閉じる・`close()` のどれでも）。 */
+  readonly closed: boolean;
+  /** マップ `c` の窓・カラーマップを変える。表示中のマップなら即反映する。 */
+  setMapDisplay(
+    c: number,
+    d: { window?: { center: number; width: number }; colormap?: string | null },
+  ): void;
+  /** 表示中の C・Z が変わったとき。戻り値は購読解除。 */
+  onDimChange(fn: (d: { c: number; z: number }) => void): () => void;
+  /** タイルが閉じたとき（1 度だけ）。 */
+  onClose(fn: () => void): void;
+  /** 一時タイルを閉じる。 */
+  close(): void;
+}
+
+/** {@link Viewer2DPluginHost.openCurvedMpr} の引数（H73）。 */
+export interface PluginCurvedMprSpec {
+  /** 開いているタイルのシリーズ。 */
+  source: PluginSeriesRef;
+  /** 制御点（患者 LPS mm、2 点以上、順序つき）。 */
+  centerline: [number, number, number][];
+  /** 省略した項目は窓の既定。`frameMode` だけは省略時 `ROTATION_MINIMIZING`。 */
+  options?: {
+    frameMode?: "FIXED_Z" | "ROTATION_MINIMIZING";
+    projection?: "CENTERLINE_ONLY" | "AVERAGE" | "MIP" | "MINIP";
+    bandHalfWidthMm?: number;
+    /** [min, max]（mm、min < max）。 */
+    secondAxisRangeMm?: [number, number];
+    arcStepMm?: number;
+  };
+  /** 窓の札に出す短い説明。出所のプラグイン名は host が必ず付ける。 */
+  title?: string;
+}
+
+export interface PluginCurvedMprResult {
+  ok: boolean;
+  error?: string;
+}
+
+/** {@link Viewer2DPluginHost.openViewer3d} の引数（**次の本体の版以降**）。患者座標は LPS・mm。 */
+export interface PluginViewer3dSpec {
+  /** 開いているタイルのシリーズ（c/t 可）。一時シリーズ・連結タイルは不可。 */
+  source: PluginSeriesRef;
+  camera?: {
+    /** 視線方向（カメラ → 注視点）。長さは問わない（0・非有限は拒否）。 */
+    direction: [number, number, number];
+    /** 画面の上。視線に直交でなくてよい（本体が直交化して返す）。視線と平行なら拒否。画面右 = 視線 × 上。 */
+    up: [number, number, number];
+    /** 注視点。省略時は最初のクリップ面の原点、それも無ければボリューム中心。 */
+    focalPoint?: [number, number, number];
+    /** カメラから注視点までの距離（mm、> 0）。省略時は窓の今の距離。 */
+    distanceMm?: number;
+    /** 省略時は窓の現在値。 */
+    projection?: "perspective" | "parallel";
+    /** 平行投影のとき、画面の縦の半分に写る長さ（mm、> 0）。 */
+    parallelScaleMm?: number;
+  };
+  /** クリップ面。**法線の向く側を残す**。最大 6 枚。`[]` で全部消す。省略は変えない。 */
+  clipPlanes?: {
+    origin: [number, number, number];
+    normal: [number, number, number];
+    /** 右パネルの一覧に出す短い名前。 */
+    label?: string;
+  }[];
+  /** ORTHO・SLAB は視点の意味が変わるので受けない。省略は変えない。 */
+  mode?: "VR" | "MIP" | "MINIP";
+  /** VR のプリセット名（3D 窓の一覧にある名前）。省略は変えない。 */
+  preset?: string;
+  /** 札に出す短い説明。プラグイン名は host が必ず付ける。 */
+  title?: string;
+}
+
+/** {@link Viewer2DPluginHost.showSurfaceValues} の引数（**次の本体の版以降**）。患者座標は LPS・mm。 */
+export interface PluginSurfaceValuesSpec {
+  /** 3D 窓のボリュームになるシリーズ（開いているタイルのもの）。 */
+  source: PluginSeriesRef;
+  /** 同じ key は置き換える。 */
+  key: string;
+  /** 3D 窓の物体の名前。 */
+  label: string;
+  /** 値の単位（凡例に出す）。 */
+  unit?: string;
+  /** 結果の注記。本体はそのまま凡例の脇に出す。 */
+  disclaimer?: string;
+  mesh: {
+    /** x,y,z の並び（LPS mm）。 */
+    points: ArrayLike<number>;
+    /** 3 つ組の頂点番号。 */
+    triangles: ArrayLike<number>;
+  };
+  /** 頂点ごとの値（NaN＝値なし）。"image" は表示中の画像の値を頂点で読む。 */
+  values: ArrayLike<number> | "image";
+  /** 色の範囲 [下端＝赤, 上端＝青]。省略は有限値の最小〜最大。 */
+  range?: [number, number];
+}
+
+export interface PluginSurfaceValuesResult {
+  ok: boolean;
+  error?: string;
+  objectKey?: string;
+}
+
+/** {@link Viewer2DPluginHost.showLines} の引数（**次の本体の版以降**）。患者座標は LPS・mm。 */
+export interface PluginLinesSpec {
+  /** 3D 窓のボリュームになるシリーズ（開いているタイルのもの。c・t で 1 本を指す）。 */
+  source: PluginSeriesRef;
+  /** 同じ key は置き換える。 */
+  key: string;
+  /** 3D 窓の物体の名前。 */
+  label: string;
+  /** 結果の注記。本体はそのまま物体の詳細に出す。 */
+  disclaimer?: string;
+  lines: {
+    /** 全部の線の点を続けて並べた x,y,z（LPS mm）。 */
+    points: ArrayLike<number>;
+    /** 線 l の点は [offsets[l], offsets[l+1])。長さは本数 + 1、先頭は 0、末尾は点数。各線は 2 点以上。 */
+    offsets: ArrayLike<number>;
+  };
+  /** "direction" は線の向きの色（左右＝赤・前後＝緑・頭足＝青）。配列は点ごとの RGB（0〜255 の整数、長さ = 点数 × 3）。 */
+  colors: "direction" | ArrayLike<number>;
+  /** 線を初めて足したときに 3D 窓を切り替える表示。"ortho"（3 断面と重ねる。既定）か "objects"（物体だけ）。 */
+  view?: "ortho" | "objects";
+}
+
+export interface PluginLinesResult {
+  ok: boolean;
+  error?: string;
+  objectKey?: string;
+  lineCount?: number;
+  pointCount?: number;
+}
+
+export interface PluginViewer3dResult {
+  ok: boolean;
+  error?: string;
+  /** 本体が適用する値（正規化・直交化後）。検証の結果であり、描画の結果ではない。 */
+  applied?: {
+    direction: [number, number, number] | null;
+    up: [number, number, number] | null;
+    right: [number, number, number] | null;
+    /** 省略時は null（窓がクリップ面の原点かボリューム中心に決める）。 */
+    focalPoint: [number, number, number] | null;
+    clipPlanes: { origin: [number, number, number]; normal: [number, number, number]; label?: string }[];
+  };
+}
+
 export interface PluginCurveFrameOptions {
   /** フレームどうしの弧長間隔 mm。正の有限値。 */
   spacingMm: number;
@@ -1135,6 +1626,184 @@ export interface PluginCurveFrameOptions {
    * 血管のように曲線が面外へ出る用途はこちら。`"FIXED_Z"` は曲線が 1 断面に収まる用途向け。
    */
   frameMode?: "FIXED_Z" | "ROTATION_MINIMIZING";
+}
+
+/** 断面計測（`measureMaskCrossSections`）のオプション。 */
+export interface CrossSectionOptions {
+  /** 断面どうしの弧長間隔 mm。正の有限値。 */
+  spacingMm: number;
+  /** 断面の走査半径 mm。正の有限値。**既定値は無い**。 */
+  maxRadiusMm: number;
+  /** 指定するとその値のセルだけを前景とする（1..255）。省略すると 0 以外すべて。 */
+  segment?: number;
+  /** 第 2 軸の規約。既定 `"ROTATION_MINIMIZING"`。 */
+  frameMode?: "FIXED_Z" | "ROTATION_MINIMIZING";
+  /** 断面格子の刻み mm。既定はマスクの最小ボクセル間隔の 1/2。 */
+  gridStepMm?: number;
+  /** この点列の近傍（半径 radiusMm 以内）の断面は測らない（全値 null）。分岐点の近傍を外すのに使う。 */
+  excludeNear?: { points: [number, number, number][]; radiusMm: number };
+}
+
+export interface CrossSectionFrame {
+  arcLengthMm: number;
+  positionWorld: [number, number, number];
+  /** 中心がマスクの外（真のとき計測値はすべて null）。 */
+  centerInMask: boolean;
+  /** 中心を含む成分が走査範囲の縁に触れた（真のとき計測値はすべて null）。 */
+  touchesBoundary: boolean;
+  /** `excludeNear` で外した（真のとき計測値はすべて null）。 */
+  excluded: boolean;
+  areaMm2: number | null;
+  /** 面積と同じ円の直径。`diameterMethod: "mask-equivalent-area"` に対応。 */
+  equivalentDiameterMm: number | null;
+  /** 全方位の最小幅。`diameterMethod: "mask-min-width"` に対応。 */
+  minWidthMm: number | null;
+}
+
+export type CrossSectionResult = { ok: true; frames: CrossSectionFrame[] } | { ok: false; error: string };
+
+export interface OrientedSegment {
+  /** `String(枝の id)`。 */
+  id: string;
+  /** 根 → 先の向き（患者 LPS mm）。 */
+  points: [number, number, number][];
+  /** 根の側でつながる区間の id。根の区間は null。 */
+  parentId: string | null;
+  lengthMm: number;
+}
+
+export type OrientResult = { ok: true; segments: OrientedSegment[] } | { ok: false; error: string };
+
+/** RT Dose のあるシリーズ。 */
+export interface PluginRtDoseRef {
+  studyUid: string;
+  seriesUid: string;
+}
+
+export interface PluginRtDoseSummary {
+  sopInstanceUid: string;
+  doseUnits: "GY" | "RELATIVE";
+  doseType: string | null;
+  summationType: string | null;
+  doseComment: string | null;
+  referencedRtPlanSopInstanceUid: string | null;
+}
+
+/** ガンマ解析に渡す線量の格子（並び・`indexToWorld` は `loadVolume` と同じ）。 */
+export interface PluginDoseGrid {
+  data: Float32Array;
+  dims: [number, number, number];
+  spacing: [number, number, number];
+  indexToWorld: number[];
+  worldToIndex: number[];
+  /** "relative" は Gy ではない。 */
+  unit: "Gy" | "relative";
+  frameOfReferenceUid: string;
+}
+
+export interface PluginDoseVolume extends PluginDoseGrid {
+  maxDose: number;
+  studyUid: string;
+  seriesUid: string;
+  summary: PluginRtDoseSummary;
+}
+
+export type PluginRtDoseReadResult = { ok: true; dose: PluginDoseVolume } | { ok: false; reason: string };
+
+export interface PluginGammaSpec {
+  /** 参照。ガンマはこの格子の点ごとに求める。 */
+  reference: PluginDoseGrid;
+  evaluated: PluginDoseGrid;
+  doseDifferencePercent: number;
+  distanceToAgreementMm: number;
+  /** global: 線量許容は referenceDose の割合。local: 参照の各点の線量の割合。 */
+  normalization: { kind: "global"; referenceDose: number } | { kind: "local" };
+  cutoffPercentOfReference?: number;
+  /** 探索の上限（半径 = maxGamma × 距離許容）。1 以上。 */
+  maxGamma: number;
+  /** 探索の刻み mm。 */
+  stepMm: number;
+}
+
+export interface PluginGammaSummary {
+  evaluated: number;
+  passed: number;
+  failed: number;
+  belowCutoff: number;
+  outOfCoverage: number;
+  /** evaluated が 0 なら null。 */
+  passRate: number | null;
+  gammaMean: number | null;
+  gammaMax: number | null;
+  searchRadiusMm: number;
+  stepMm: number;
+}
+
+/** ボクセルごとのガンマ値。格子は参照と同じで、`data` の並びは `loadVolume` と同じ。 */
+export interface PluginGammaVolume extends PluginVolumeGrid {
+  /** 数えなかった点（カットオフ未満・評価分布の外）は NaN。`maxGamma` を超える値は `maxGamma`。 */
+  data: Float32Array;
+  frameOfReferenceUid: string;
+}
+
+export type PluginGammaResult = { ok: true; summary: PluginGammaSummary; gamma: PluginGammaVolume } | { ok: false; reason: string };
+
+export type RoiCompareReason = "no-values" | "unit-mismatch" | "reference-zero" | "sum-zero" | "negative-mean";
+export type RoiCompareMetric = { value: number; reason: null } | { value: null; reason: RoiCompareReason };
+
+export interface RoiCompareInput {
+  mean: number;
+  unit: string;
+}
+
+export interface RoiCompareResult {
+  /** 対象 − 参照。 */
+  difference: RoiCompareMetric;
+  /** 対象 ÷ 参照。 */
+  ratio: RoiCompareMetric;
+  /** (対象 − 参照) ÷ 参照。 */
+  weber: RoiCompareMetric;
+  /** (対象 − 参照) ÷ (対象 + 参照)。 */
+  michelson: RoiCompareMetric;
+}
+
+/** 患者座標 LPS（mm）の ROI。楕円体・直方体は `getRois3d()` の center・size と同じ意味。 */
+export type SeriesRoi =
+  | { name: string; shape: "ellipsoid" | "box"; center: [number, number, number]; size: [number, number, number] }
+  | { name: string; shape: "polygon"; verticesLps: [number, number, number][] };
+
+export interface SeriesRoiSet {
+  frameOfReferenceUid: string;
+  rois: SeriesRoi[];
+}
+
+export interface PluginRoiTableRequest extends SeriesRoiSet {
+  series: PluginSeriesRef[];
+}
+
+export type SeriesRoiReason =
+  | "frame-of-reference"
+  | "no-geometry"
+  | "non-uniform-spacing"
+  | "load-failed"
+  | "outside-volume"
+  | "partly-outside"
+  | "oblique-plane"
+  | "no-voxels"
+  | "no-values";
+
+export interface SeriesRoiRow {
+  /** 要求の `series` の順番。 */
+  seriesIndex: number;
+  seriesUid: string;
+  studyUid: string | null;
+  modality: string | null;
+  unit: string | null;
+  roiName: string;
+  stats: PluginValueStats | null;
+  reason: SeriesRoiReason | null;
+  /** 多角形だけ: ROI の面と、測ったスライスの面の距離 mm。 */
+  sliceOffsetMm: number | null;
 }
 
 interface PluginHostBase {
@@ -1160,12 +1829,58 @@ interface PluginHostBase {
   /** バックエンド面（Java 実装）を呼ぶ: POST /api/plugins/{id}/run。standalone のみ実行可。 */
   runBackend: (payload?: unknown) => Promise<unknown>;
   /**
+   * シリーズの中の RT Dose の一覧（古い本体には無い）。
+   */
+  listRtDoses: (ref: PluginRtDoseRef) => Promise<PluginRtDoseSummary[]>;
+  /**
+   * RT Dose を患者座標の格子として読む。`sopInstanceUid` 省略は先頭。
+   * 読めない線量は `{ ok: false, reason }`（`rtdose.scaling` など）。
+   */
+  loadRtDose: (ref: PluginRtDoseRef, sopInstanceUid?: string) => Promise<PluginRtDoseReadResult>;
+  /**
+   * ガンマ解析。要約と、参照の格子のボクセルごとのガンマ値を返す（別スレッドで計算する）。
+   * 許容値・正規化・探索の条件は**必ず渡す**（既定値は無い）。`onProgress` は参照のスライスごとに 0〜1。
+   * `signal` で中止すると `gamma.aborted`。座標系（FrameOfReference）や単位が違う・指定が足りないときは `{ ok: false, reason }`。
+   */
+  computeGamma: (
+    spec: PluginGammaSpec,
+    onProgress?: (fraction: number) => void,
+    signal?: AbortSignal,
+  ) => Promise<PluginGammaResult>;
+  /**
+   * 2 つの ROI の平均値から、差・比・Weber／Michelson コントラストを出す。
+   * 出せない指標は `value: null` と理由（参照の平均が 0 なら `reference-zero`）。
+   */
+  compareRoiValues: (target: RoiCompareInput | null, reference: RoiCompareInput | null) => RoiCompareResult;
+  /**
+   * 同じ ROI の組（患者座標 mm）を複数のシリーズに当て、シリーズ×ROI の 1 行ずつを返す。
+   * 値を作れない行は `stats: null` と理由（座標系が違えば `frame-of-reference`）。
+   * ROI の指定が誤っているときは例外。
+   */
+  measureRoisAcrossSeries: (
+    request: PluginRoiTableRequest,
+    onProgress?: (done: number, total: number) => void,
+  ) => Promise<SeriesRoiRow[]>;
+  /**
+   * **元シリーズと違う格子のボリュームを派生シリーズとして保存する。** 確率マップは `parametricMap` を指定すると実数のまま残る。
+   * **本体が必ず確認ダイアログを出す**（抑止不可）。拒否されると `{ ok: false, cancelled: true }`。
+   * 直交しない向き・正でない間隔・長さの合わない `data` は断る。PT は参照シリーズに定量の属性（Units・体重・放射性医薬品）が無ければ断る。
+   * 古い本体ではこのメンバが無い（`typeof host.saveVolumeSeries === "function"` で調べること）。
+   */
+  saveVolumeSeries: (request: PluginVolumeSeriesRequest) => Promise<PluginVolumeSeriesResult>;
+  /**
+   * **枠・矢印・文字を表示状態（DICOM GSPS）として保存する。** `sopInstanceUid` は参照シリーズの画像だけ。
+   * **本体が必ず確認ダイアログを出す**（抑止不可）。古い本体ではこのメンバが無い。
+   */
+  saveAnnotationState: (request: PluginAnnotationStateRequest) => Promise<PluginAnnotationStateResult>;
+  /**
    * 外部 AI への画像送信（H40）。
    *
    * <p>⚠ **患者の画素を第三者クラウドへ出す API である。** 使うには `plugin.json` の
    * `permissions` に `"ai-egress"` を宣言すること（未宣言なら `permission-denied` で弾かれる。
-   * これは実際に強制される数少ない権限のひとつ）。送信のたびに、**送る画像とプロンプト全文を
-   * 見せた同意ダイアログ**が本体側で出る。同意が効くのはセッション内・同一 `scopeKey` のみ。
+   * これは実際に強制される数少ない権限のひとつ）。送信前に、**宛先・指示・画像のサムネイルを
+   * 見せた確認ダイアログ**が本体（Electron main）から出る（宛先がローカルのときは出ない）。確認が効くのはセッション内・
+   * 同一 `scopeKey` のみ。確認と監査ログは本体の main が行うので、`host.ai` を経由せず直接呼んでも省けない。
    *
    * <p>例外は投げず `{ok:false, error}` で返る。`error:"canceled"` はユーザーが送信を
    * 取り消しただけなので、**エラーとして表示しないこと**。デスクトップ専用。
@@ -1173,6 +1888,14 @@ interface PluginHostBase {
   ai: {
     generate: (req: AiGenerationRequest) => Promise<AiGenerationOutcome>;
   };
+  /**
+   * HTML を PDF のバイト列にする（**0.6.7 以降**）。保存はしない（`file.saveAs` へ渡す）。
+   * 表示しない窓で描き、JavaScript は動かず、外部への通信（http(s)・file）は全部止める。画像は `data:` で埋め込む。
+   * HTML は 8 MB まで。例外は投げない。エラー: `bad-request` / `too-large` / `timeout` / `render-failed` / `desktop-only`。
+   */
+  renderPdf: (req: { html: string; pageSize?: "A4" | "Letter"; landscape?: boolean }) => Promise<
+    { ok: true; bytes: Uint8Array } | { ok: false; error: string }
+  >;
   /**
    * 名前を付けて保存（H41）。OS の保存ダイアログを出すので、
    * **同名ファイルの上書き確認は OS が行う**（自前で確認しないこと）。
@@ -1224,6 +1947,22 @@ interface PluginHostBase {
      * 確保していなければ `{ok:true, released:false}`。次の `runJob` が自動で確保し直す。
      */
     releaseRuntime: (endpointId: string, opts?: { ask?: boolean }) => Promise<ComputeReleaseOutcome>;
+    /**
+     * 同じコードを入力の組ごとに走らせる（一括・**0.5.0 以降**）。**同意は全組で 1 回**——本体の窓が全組の行
+     * （種類・枚数・形式・大きさ・SHA-256）と合計、コードの全文を見せる。送れない組（焼き込み・格子など）は外れて
+     * `refused` に理由が出る（黙って減らさない）。組が終わるたびに `onItem` が届き、全部終わると返る。
+     * 1 組が落ちても残りは続く。計算機に届かなくなると一時停止し（残りは失敗にしない）`paused: true` で返る
+     * （続きは利用者が計算ジョブの窓で［再開］を押す）。実行は本体の台帳が持つので、画面を閉じても計算は続く。
+     * 例外は投げない。デスクトップ専用。
+     */
+    runBatch: (opts: ComputeRunBatchOptions, bopts?: ComputeBatchOptions) => Promise<ComputeBatchOutcome>;
+    /** 自分のプラグインの計算ジョブの一覧（患者名は含まない）。 */
+    listJobs: (opts?: { batchId?: string; uncollectedOnly?: boolean }) => Promise<ComputeJobSummary[]>;
+    /**
+     * 画面を閉じている間に終わった組のうち、受け取っていないものを `onItem` で届ける。届いた組は
+     * `item.markCollected()` で受け取り済みにする（計算ジョブの窓に「受け取り済み」と出る）。
+     */
+    attach: (batchId: string, bopts?: ComputeBatchOptions) => Promise<ComputeBatchOutcome>;
   };
   /**
    * **保管庫の画像を手元に確保する**（H67・**0.5.0 以降**）。Drive が正本のモード（手元は上限つきのキャッシュ）で、
@@ -1259,6 +1998,29 @@ interface PluginHostBase {
   microscopy: {
     importVolume: (req: PluginMicroscopyImportRequest, opts?: PluginJobOptions) => Promise<PluginMicroscopyImportOutcome>;
   };
+  /**
+   * NIfTI の受け渡し（H78・H79〔仮〕・**0.5.0 より後の版**）。研究用の画像形式（ECAT7・Interfile・AFNI・MINC・BIDS など）の読み書きは
+   * プラグインの JAR に置き、本体は NIfTI を「作る」「取り込む」口だけを開ける（幾何〔LPS↔RAS〕は本体の 2 か所に閉じ込める）。
+   * ファイルの受け渡しは一時フォルダ `<java.io.tmpdir>/graphy-plugin-nifti/<プラグイン ID>/` の下だけ。デスクトップ専用
+   * （web では `error: "desktop-only"`）。
+   */
+  nifti: {
+    /**
+     * H78: 1 シリーズを NIfTI-1（.nii.gz・float32・患者情報なし）にして、そのプラグインの一時フォルダへ置き、パスを返す。
+     * 匿名化の出力から作るので、本体の「NIfTI で書き出し」と同じ規則で断られることがある（`error` は理由コード:
+     * `volume-sheared`〔チルト〕・`nifti-uneven-phases`・`nifti-ambiguous-phases`・`nifti-mosaic` など）。
+     * 使い終わったら {@link release}（忘れた分は 2 時間後に本体が掃除する）。確認画面は出ない。
+     */
+    exportSeries: (req: PluginNiftiExportRequest) => Promise<PluginNiftiExportOutcome>;
+    /** H78: {@link exportSeries} で渡したファイル（そのプラグインの一時フォルダの下だけ）を消す。 */
+    release: (path: string) => Promise<{ ok: boolean; error?: string }>;
+    /**
+     * H79: プラグインの JAR が作った NIfTI を、本体が DICOM にして取り込む。**毎回、本体が確認画面を出す**（消せない。
+     * 向きが NIfTI に無く本体が合成するときは、その警告も出る）。`path`・`sidecar` はそのプラグインの一時フォルダの下の
+     * ファイルだけ（本体が確かめ、取り込んだら消す）。やめたときは `cancelled`。
+     */
+    importVolume: (req: PluginNiftiImportRequest, opts?: PluginJobOptions) => Promise<PluginNiftiImportOutcome>;
+  };
   /** 本体の DB（H44・H46・H51・**0.3.0 以降**）。 */
   db: {
     /** 患者を ID・氏名の部分一致で探す（H44）。**読み取りのみ**。空文字は全件。 */
@@ -1277,6 +2039,95 @@ interface PluginHostBase {
      * これを呼ぶのはプラグインが別の経路で DB を変えたときだけ。
      */
     notifyChanged: (detail?: { studyUids?: string[]; patientId?: string }) => void;
+    /**
+     * **保管庫のシリーズを、本体の窓で選んでもらう**（H72・**0.5.0 以降**）。検索・絞り込み（患者名・ID・検査日・種類）を
+     * して、スタディを展開してシリーズにチェックを入れる。返すのは**選んだ順の UID だけ**（`[{studyUid, seriesUid}]`）で、
+     * 患者名・記述は窓には出るがプラグインには渡らない。取り消し（Esc）は空配列。新しい権限・同意は要らない
+     * （外へ出すのは `compute.runBatch` の同意が別に聞く）。同時に出すのは 1 つで、2 件目以降は順番を待つ。
+     * `modalities`（`["CT"]` など）を渡すと、その種類のシリーズだけ選べる。例外は投げない。
+     * 結果はそのまま `compute.runBatch` の `items` に使える（組の名前 `key` には患者名を入れないこと）。
+     */
+    pickSeries: (opts?: PickSeriesOptions) => Promise<PickedSeries[]>;
+  };
+  /**
+   * **外部の公開データの検索と取得**（次の版以降）。デスクトップ版だけ。
+   *
+   * <p>プラグインの画面からは外部へ通信できない（CSP）。`plugin.json` に次のように宣言すると、**本体が通信を代行する**:
+   * ```json
+   * "permissions": ["network"],
+   * "network": {
+   *   "hosts": ["zenodo.org"],
+   *   "secrets": [{ "name": "apikey", "host": "api.example.org", "scheme": "bearer" }]
+   * }
+   * ```
+   * `hosts` はホスト名の完全一致（ワイルドカード・IP アドレスは不可、32 件まで）。宣言に無い相手・https 以外・
+   * 公開でないアドレス（この端末・施設内）へは出ない（リダイレクト先も同じ）。最初に使うとき、本体が通信先の一覧を見せて
+   * 利用者の許可を取る（宣言を変えると取り直す）。GET だけで、送れるのは URL と `Accept` だけ
+   * （この端末の検査・患者の情報を外へ送る用途には使えない）。
+   *
+   * <p>例外は投げない。失敗は `{ok:false, error, message?}`（`cancelled: true` は利用者の取り消しで、エラーとして表示しないこと）。
+   * `error`: `desktop-only` / `network-not-declared` / `consent-denied` / `secret-not-set` / `invalid-request` /
+   * `refused`（本体が断った。理由は `message`）/ `not-found` / `failed`（取得・取り込みの失敗。理由は `message`）/ `network`。
+   */
+  net: {
+    /** 検索・メタデータの取得。本文は 4 MB まで（文字列）。4xx・5xx も `ok: true` で返るので `status` を見ること。 */
+    request: (req: PluginNetRequest) => Promise<PluginNetResponse>;
+    /**
+     * ファイルを本体の作業場所へ取得する。空き容量を先に確かめ、`expect`（大きさ・sha256・md5）を渡すと照合する
+     * （合わなければ失敗にして消す）。返るのは札（`downloadId`）と、実際の大きさ・チェックサム・種類。**端末のパスは返らない**。
+     * 取り込まなかったものは `discardDownload` で消すこと（放っておいても 1 時間で消える）。
+     */
+    download: (req: PluginNetDownloadRequest, opts?: PluginNetJobOptions) => Promise<PluginNetDownloadOutcome>;
+    /**
+     * 取得したもの（DICOM の 1 ファイルか、DICOM を入れた ZIP）を保管庫へ取り込む。**取り込む前に本体が確認を出す**。
+     * `label`（データセット名など）は確認の窓に出る。結果に、取り込んだ検査の Study Instance UID が入る。
+     * 済んだら（成功・失敗・取り消しのどれでも）取得したものは消える。
+     */
+    importDownload: (downloadId: string, req?: { label?: string }, opts?: PluginNetJobOptions) => Promise<PluginNetImportOutcome>;
+    /** 取得したものを、取り込まずに消す。 */
+    discardDownload: (downloadId: string) => Promise<void>;
+  };
+  /**
+   * **検査が保管庫に取り込み済みかを、Study Instance UID で照会する**（次の版以降）。**読み取りのみ**。返すのは UID ごとの有無・
+   * シリーズ数・画像数だけで、**患者情報は返さない**。1 回に 500 件まで。形の正しくない UID・デスクトップ版以外では空配列。
+   * 「前に取り込んだデータが、今も手元にあるか」を確かめるのに使う（利用者が本体で検査を消していれば `present: false`）。
+   */
+  findStudies: (req: { studyInstanceUIDs: string[] }) => Promise<PluginStudyPresence[]>;
+  /**
+   * **シリーズが保管庫に取り込み済みかを、Series Instance UID で照会する**（次の版以降）。**読み取りのみ**。返すのは UID ごとの
+   * 有無と画像数だけで、**患者情報は返さない**。1 回に 500 件まで。形の正しくない UID・デスクトップ版以外では空配列。
+   * 同じ検査に後からシリーズが足されることがあるので、「自分が取り込んだ物が今もあるか」はシリーズで確かめること
+   * （`net.importDownload` の `seriesInstanceUIDs` を覚えておく）。
+   */
+  findSeries: (req: { seriesInstanceUIDs: string[] }) => Promise<PluginSeriesPresence[]>;
+  /**
+   * **1 枚の画像から、指定した DICOM の属性だけを読む**（次の版以降）。**読み取りのみ**。属性はキーワード（`"SliceThickness"`）か
+   * 番号（`"00180050"`・`"(0018,0050)"`）で、1 回に 64 個まで。画素は読まない。返すのはトップレベルの属性だけ
+   * （心位相 `NominalPercentageOfCardiacPhase` は、機能グループの中でも値が 1 通りなら返す）。
+   * **患者や施設を特定できる属性（患者の群・受診と依頼の群・検査番号・施設名・人名）、私用の属性、シーケンスは返さず**、
+   * `refused` に並べる。UID か指定の形が正しくないときは例外。
+   */
+  readTags: (query: PluginTagQuery) => Promise<PluginTagResult>;
+  /**
+   * **プラグイン全体の設定を読む**（次の版以降）。患者に紐づかない JSON オブジェクト 1 つで、DB フォルダを替えても同じ。
+   * プラグインを入れ直しても残る。まだ無ければ `{}`。患者ごとのデータは `loadStore` / `saveStore` を使うこと。
+   */
+  loadSettings: () => Promise<Record<string, unknown>>;
+  /**
+   * **プラグイン全体の設定を書く**（次の版以降）。オブジェクト全体を置き換える（64 KB まで）。
+   * **秘密（API キーなど）・患者情報は入れないこと**（秘密は `secrets` を使う）。例外は投げない。
+   */
+  saveSettings: (value: Record<string, unknown>) => Promise<{ ok: boolean; error?: string }>;
+  /**
+   * **秘密（API キーなど）**（次の版以降）。デスクトップ版だけ。OS の保護領域に保存し、**値は読み戻せない**
+   * （`has` で有無だけ分かる）。使うときは `net.request` / `net.download` の `secret` に名前を渡すと、`plugin.json` の
+   * `network.secrets` に宣言した相手のホストへの要求にだけ、本体が値を付ける（`scheme` が `basic` なら値は `user:key`、
+   * `bearer` ならトークン）。宣言していない名前は保存できない。
+   */
+  secrets: {
+    set: (name: string, value: string) => Promise<{ ok: boolean; persisted: boolean; error?: string }>;
+    has: (name: string) => Promise<PluginSecretStatus>;
+    delete: (name: string) => Promise<boolean>;
   };
   /**
    * **動画の取り込み**（H47〜H49・**0.3.0 以降**）。standalone 専用。
@@ -1285,6 +2136,19 @@ interface PluginHostBase {
    * 本体が**必ず**確認ダイアログを出す。流れ: `probe`（重複の確認）→ `requestImportConsent`（ダイアログ 1 回）
    * → 1 本ずつ `importAsDicom`。札はダイアログで見せた**患者・ファイル・書くもの**の範囲でしか使えない。
    */
+  /**
+   * 他のプラグインのサービスを呼ぶ（H80）。呼ぶ側に `plugin-call` 権限、呼ばれる側の `plugin.json` に `services[]` と
+   * `callableBy`（呼んでよいプラグイン id）、呼ぶ側の `requires` に能力ごとの契約の範囲（例 `{"segmentation.organs": ">=1.0 <2.0"}`）が
+   * 要る（どれが欠けても呼ばれない）。呼び出し元の id は本体が固定する。連鎖は 2 段まで・同じプラグインが連鎖に 2 度出ると拒否。
+   * 呼ぶ前に本体が確認を出す（既定は［取り消し］）。画像を外部へ送る同意は、実際に送る側の `compute.runJob` が別に出す。
+   * 例外は投げない。`error` は `permission-denied`・`not-callable`・`unknown-service`・`contract-not-declared`・`contract-mismatch`・
+   * `bad-args:…`・`cancelled`・`depth-exceeded`・`cycle`・`unavailable`・`timeout`・`effect-violation`・`plugin-error`・`bad-result`。
+   */
+  plugins: {
+    /** 呼べる提供側の一覧（自分の `requires` の能力に限る）。版・契約・互換の可否（`compatible`・`reason`）つき。 */
+    listServices: (filter?: { capability?: string }) => Promise<PluginServiceListing[]>;
+    callService: (pluginId: string, service: string, args?: Record<string, unknown>, opts?: PluginCallOptions) => Promise<PluginCallOutcome>;
+  };
   video: {
     /** H47: 諸元・指紋（SHA-256）・既に取り込み済みか。本体の ffmpeg で調べる。 */
     probe: (path: string) => Promise<PluginVideoProbe>;
@@ -1535,6 +2399,224 @@ export interface ComputeRunJobOptions {
   endpointId?: string;
   /** 秒。既定 3600・上限 6 時間。 */
   timeoutSec?: number;
+}
+
+/** `host.db.pickSeries()` の設定（H72）。 */
+export interface PickSeriesOptions {
+  /** 窓のタイトル（120 字まで）。 */
+  title?: string;
+  /** 選べるシリーズの種類（`["CT"]` など。英大文字）。窓の絞り込みの初期値になり、それ以外のシリーズは選べない。 */
+  modalities?: string[];
+  /** 複数選べるか。既定 true。 */
+  multiple?: boolean;
+}
+
+/** `host.db.pickSeries()` が返す 1 件。**UID だけ**（患者名・記述は渡さない）。 */
+export interface PickedSeries {
+  studyUid: string;
+  seriesUid: string;
+}
+
+/** `host.net` の失敗。`cancelled: true` は利用者の取り消し。 */
+export interface PluginNetFailure {
+  ok: false;
+  cancelled?: boolean;
+  error: string;
+  /** 利用者に見せてよい文（本体が断った理由など）。 */
+  message?: string;
+}
+
+export interface PluginNetRequest {
+  url: string;
+  /** `Accept` 見出し（例 `application/json`）。 */
+  accept?: string;
+  /** `plugin.json` の `network.secrets` の名前。宣言した相手のホストへの要求にだけ、本体が値を付ける。 */
+  secret?: string;
+}
+
+export type PluginNetResponse =
+  | { ok: true; status: number; contentType: string | null; body: string }
+  | PluginNetFailure;
+
+export interface PluginNetDownloadRequest {
+  url: string;
+  secret?: string;
+  /** 期待する大きさ・チェックサム（16 進）。合わなければ失敗にして、取得したものを消す。 */
+  expect?: { size?: number; sha256?: string; md5?: string };
+}
+
+export interface PluginNetJobOptions {
+  /** `totalBytes` は、分からなければ −1。 */
+  onProgress?: (p: { receivedBytes: number; totalBytes: number }) => void;
+  /** 中止の合図。中止すると取得したものは消える。 */
+  signal?: AbortSignal;
+}
+
+export type PluginNetDownloadOutcome =
+  | {
+      ok: true;
+      downloadId: string;
+      filename: string;
+      /** 取り込めるのは `dicom` と `zip`。 */
+      kind: "dicom" | "zip" | "other";
+      bytes: number;
+      sha256: string;
+      md5: string;
+    }
+  | PluginNetFailure;
+
+export type PluginNetImportOutcome =
+  | {
+      ok: true;
+      imported: number;
+      skipped: number;
+      failed: number;
+      errors: string[];
+      studyInstanceUIDs: string[];
+      /** 取り込んだ画像のシリーズ（重複なし。次の版以降）。`host.findSeries` で後から有無と枚数を確かめられる。 */
+      seriesInstanceUIDs: string[];
+    }
+  | PluginNetFailure;
+
+/** `host.readTags()` の指定。 */
+export interface PluginTagQuery {
+  studyInstanceUID: string;
+  seriesInstanceUID: string;
+  sopInstanceUID: string;
+  /** 属性のキーワードか、8 桁の番号（括弧とカンマは付けてもよい）。 */
+  tags: string[];
+}
+
+/** `host.readTags()` の結果。キーは指定したとおりの文字列。 */
+export interface PluginTagResult {
+  /** 複数の値は `\` で区切った 1 つの文字列。 */
+  values: Record<string, { vr: string; value: string }>;
+  /** 画像に無かった指定。 */
+  missing: string[];
+  /** 返さない属性だった指定。 */
+  refused: string[];
+}
+
+/** `host.findSeries()` の 1 件。患者情報は含まない。 */
+export interface PluginSeriesPresence {
+  seriesInstanceUID: string;
+  present: boolean;
+  instances: number;
+}
+
+/** `host.findStudies()` の 1 件。患者情報は含まない。 */
+export interface PluginStudyPresence {
+  studyInstanceUID: string;
+  present: boolean;
+  series: number;
+  instances: number;
+}
+
+/** `host.secrets.has()` の結果。`persisted: false` は「この起動中だけ保持」（OS の保護領域が使えない環境）。 */
+export interface PluginSecretStatus {
+  hasValue: boolean;
+  persisted: boolean;
+}
+
+/** `host.compute.runBatch()` の 1 組（同じコードを組ごとに走らせる）。 */
+export interface ComputeBatchItemInput {
+  /** 組の名前。英数字・`. _ -` の 64 字まで・重複不可。**患者名を入れないこと**（台帳・監査に残る）。 */
+  key: string;
+  /** 0〜8 件（1 組 = 計算機の上の 1 回の実行）。 */
+  inputs: ComputeJobInput[];
+}
+
+/** `host.compute.runBatch()` の引数。 */
+export interface ComputeRunBatchOptions {
+  /** 全組で同じコード（64KB まで）。 */
+  script: string;
+  items: ComputeBatchItemInput[];
+  /** `ComputeRunJobOptions.endpointId` と同じ。 */
+  endpointId?: string;
+  /** 1 組あたりの秒。既定 3600・上限 6 時間。 */
+  timeoutSec?: number;
+}
+
+/** 一括で送れずに外した組。 */
+export interface ComputeBatchRefused {
+  key: string;
+  /** 理由のコード（焼き込み・格子など。例 `series-not-found`）。 */
+  reason: string;
+}
+
+/** 一括の見守りの設定。 */
+export interface ComputeBatchOptions {
+  /** 組が終わるたびに呼ぶ（同じ組を 2 度は呼ばない）。 */
+  onItem?: (item: ComputeBatchItemOutcome) => void;
+  /** 終わった組の割合（0..1）と一言。 */
+  onProgress?: (fraction: number, message: string) => void;
+  /** 承認・投入が済んだ直後（`runBatch` のみ）。 */
+  onStarted?: (info: { batchId: string; items: { key: string; jobId: string }[]; refused: ComputeBatchRefused[] }) => void;
+  /** abort すると一括を中止する（待ちの組は計算機へ何も送らず、実行中の組は中断する）。 */
+  signal?: AbortSignal;
+  /** 台帳を読む間隔（ミリ秒）。既定 1000。 */
+  pollMs?: number;
+}
+
+/** 終わった 1 組の結果。`runJob` の結果と同じ形に、組の名前と受け取りの印が付く。 */
+export type ComputeBatchItemOutcome = {
+  key: string | null;
+  jobId: string;
+  /** 同じ組の試行の番号。利用者が計算ジョブの窓で［再実行］すると 2 以降が届く（同じ `key` のうち最大のものが最新）。 */
+  attempt: number;
+  markCollected: () => Promise<void>;
+} & (
+  | {
+      ok: true;
+      /** `error` は Python の例外（組としては走り終えている）。 */
+      status: "ok" | "error";
+      stdout: string;
+      stderr: string;
+      errorName?: string;
+      errorValue?: string;
+      traceback?: string[];
+      files: ComputeOutputFile[];
+      readFile: (name: string) => Promise<Uint8Array | null>;
+    }
+  | { ok: false; cancelled?: boolean; error: string }
+);
+
+export interface ComputeBatchCounts {
+  done: number;
+  failed: number;
+  cancelled: number;
+  interrupted: number;
+  total: number;
+}
+
+/** `runBatch` / `attach` の結果。 */
+export type ComputeBatchOutcome =
+  | {
+      ok: true;
+      batchId: string;
+      counts: ComputeBatchCounts;
+      refused: ComputeBatchRefused[];
+      /** 計算機に届かなくなって一時停止中。残りは待ちのまま（失敗にしていない）。 */
+      paused?: boolean;
+      reason?: string;
+      cancelled?: boolean;
+    }
+  | { ok: false; cancelled?: boolean; error: string; neededBytes?: number; freeBytes?: number; refused?: ComputeBatchRefused[] };
+
+/** `host.compute.listJobs()` の 1 行（患者名は含まない）。 */
+export interface ComputeJobSummary {
+  jobId: string;
+  batchId: string | null;
+  key: string | null;
+  /** 同じ組の試行の番号（再実行で 2 以降）。 */
+  attempt: number;
+  state: "QUEUED" | "RUNNING" | "AWAITING_USER" | "DONE" | "FAILED" | "CANCELLED" | "INTERRUPTED";
+  /** 失敗・中断の分類（`code-error` `timeout` `endpoint-unreachable` `dataset-changed` …）。 */
+  reason: string | null;
+  errorName: string | null;
+  errorValue: string | null;
+  outputsBytes: number | null;
+  collected: boolean;
 }
 
 /** `outputs/` のファイル。 */
@@ -1799,6 +2881,33 @@ export interface Viewer2DPluginHost extends PluginHostBase {
    */
   getXaCine: (tileId?: string) => XaCine | null;
   /**
+   * **アンギオ解析のレポート出力で、この本体が受け付ける拡張の一覧**。読むだけ。
+   *
+   * <p>`"qca.lesions"` … `saveAngioReport` の `qca` に `lesions`・`lesionDetection` を渡せる。
+   * <p>`"analysis.tables"` … `publishAnalysisResult` の入力に `tables` を渡せる。
+   *
+   * <p>🔴 古い本体にはこの口自体が無い。**`host.getAngioReportFeatures?.() ?? []` のように
+   * 無いことを許して読み**、一覧に無い欄は付けない（古い本体は未知の欄を黙って捨て、
+   * 保存したつもりの病変の表が出力物に入らない）。
+   */
+  getAngioReportFeatures?: () => string[];
+  /**
+   * 対象タイルの **XA 投影幾何**（撮影角度・SID・SOD・検出器のピクセル間隔・主点）（**H41**）。
+   * XA / XRF でなければ null。読めないときは `geometry` が null で理由が `missing` に入る。
+   */
+  getXaGeometry: (tileId?: string) => XaGeometry | null;
+  /**
+   * **開いていない XA シリーズ**の幾何・フレーム数・画像サイズ（**H42**）。2 方向（A・B）を 1 つのプラグイン窓で
+   * 同時に扱うための口。読めない部分は null（理由は `missing`）。対象は `ref.sopInstanceUid` のインスタンスで、
+   * 省略すると**先頭のショット**。
+   */
+  readXaSeries: (ref: PluginSeriesRef) => Promise<XaSeriesInfo | null>;
+  /**
+   * **開いていない XA シリーズの 1 フレーム**の校正済み画素（**H42**）。`frameIndex` は 0 起点、範囲外は null。
+   * `loadVolume` は IPP の無い XA シネに使えないので、こちらを使う。
+   */
+  readXaSeriesFrame: (ref: PluginSeriesRef, frameIndex: number) => Promise<XaSeriesFrame | null>;
+  /**
    * **再構成済み 3D 血管モデルの一覧**（**H11**）。新しい順。まだ無ければ空配列。
    * 点列を含まない要約だけを返す（本体は `getVesselModel()` で取る）。
    */
@@ -1823,8 +2932,26 @@ export interface Viewer2DPluginHost extends PluginHostBase {
    *
    * 🔴 **壊れた入力はエラーになる**（未知の `segmentId`・範囲外の `index`・非有限の値・
    * 退化した `range`）。捨てて残りを採用すると**ずれたまま色が乗り**、誰も気付けない。
+   *
+   * **成功すると、本体の 3D 画面（`#geometry3d`）が開く**（開いていれば前面に出て、中身が差し替わる）。
+   * 木（分岐部の XA・CT 由来）は区間ごとに 1 物体で描かれ、色も `segmentId` で区間ごとに乗る（値の無い区間は「値なし」）。
    */
   putVesselAnalysis: (runId: string, result: VesselAnalysisInput) => VesselAnalysisResult;
+  /**
+   * **プラグインが作った 3D 血管モデルを登録する**（**H73**）。本体の 3D 表示と `listVesselModels` / `getVesselModel`
+   * が読む登録簿へ入る。同じ `runKey` は置き換える。セッション限り。`runId` / 登録時刻 / 出自は host が入れる。
+   * 🔴 壊れた入力は理由つきで拒否する。測れなかった点の径は `null`（0 で埋めない）。未校正
+   * （`calibration.diameterCalibrated: false`）なら**全点 null**でなければ拒否する。
+   * CT 由来のモデルは `kind: "ct-vessel"` と `CtVesselProvenance`（系列・FoR・元の間隔・マスクの出所）を渡す。
+   * `calibration.diameterMethod` に径の測り方（"mask-equivalent-area" / "mask-min-width"）を必ず書くこと。
+   */
+  registerVesselModel: (model: VesselModelInput) => RegisterVesselModelResult;
+  /**
+   * **登録した 3D 血管モデルの 3D 画面を開く**（H74。開いていれば前面に出て、中身が差し替わる）。`runId` は
+   * `registerVesselModel` の戻り。色は乗らない（`putVesselAnalysis` が成功したときに、同じ画面へ乗る）。
+   * 🔴 開けないときは理由つきで `ok: false`（モデルが無い・中心線が 2 点未満の区間がある）。木は区間ごとに描かれる。
+   */
+  openVesselModel3d: (runId: string) => { ok: true } | { ok: false; error: string };
   /**
    * 処理結果（値マップ）を**表示中スライスへ重ねて見せる**。`tileId` 省略時は対象の先頭タイル。
    * rows/cols が現在スライスと不一致なら false。**0.1.9 以降**。
@@ -1868,6 +2995,28 @@ export interface Viewer2DPluginHost extends PluginHostBase {
    */
   getRois: (tileId?: string) => ViewerRoi[];
   /**
+   * **ラベルマップ（Wand・ブラシ等で作ったマスク）のセグメントの一覧**（H80・本体の次の版以降）。`tileId` 省略時は対象タイル全部。
+   * 注釈ではないので `getRois()` には**出ない**。タイルが今表示しているスタックに乗っているものだけ。
+   * 古い本体ではこのメンバが無い（`typeof host.listSegments === "function"` で調べること）。
+   */
+  listSegments: (tileId?: string) => ViewerSegment[];
+  /**
+   * **1 セグメントのマスクを読む**（H81）。`getRois` と `getPixelData(tileId, { sliceIndex })` と同じスタック順の
+   * `sliceIndex` で、前景のあるスライスだけを返す。`loadVolume` の格子ではない。返すのはコピー。
+   * 見つからない・別スタック・前景が無い場合は `null`。256 MiB を超えるときは例外。
+   */
+  loadSegmentMask: (tileId: string | undefined, segmentationId: string, segmentIndex: number) => Promise<ViewerSegmentMask | null>;
+  /**
+   * ユーザーが置いた **3D ROI（箱・楕円体・球と 3D の 2 点定規）を読む**。座標は**患者 LPS の mm**
+   * （画素座標ではない）。`getRois()`（2D 注釈）とは別系統で、`id` は `roiUid` と別物。
+   * 読めるのは本体がそのウィンドウで読み込んだシリーズ分。読み取り専用。
+   * 本体が持っていない `label` / `patientKey` / `studyUid` / `seriesUid` は null（推測で埋めない）。
+   * **版数は未定（次の本体リリース以降）**。呼ぶたびに現在値を読む。
+   */
+  getRois3d: () => PluginRoi3d[];
+  /** 3D ROI の追加・変更・削除を購読する。差分は渡さない（受けたら `getRois3d()` を読み直す）。返り値で解除。 */
+  subscribeRois3d: (listener: () => void) => () => void;
+  /**
    * **シリーズ 1 本をボリュームとして読む**。校正済みの値と**患者 LPS の幾何**が付く。
    * **0.2.0 以降**。
    *
@@ -1910,6 +3059,19 @@ export interface Viewer2DPluginHost extends PluginHostBase {
     target: PluginVolumeGrid,
   ) => PluginVolume;
   /**
+   * 位置合わせの結果で、**患者 LPS（mm）の点列を写す**。ROI の頂点や重心を別の時点の画像上へ投影する用途。
+   *
+   * <p>向きは `resampleVolume` と同じ **fixed world → moving world**。**前の時点を fixed、今の時点を moving** にして
+   * `registerVolumes` を実行すると、前の時点の点が今の時点の画像上の位置へ写る。**逆変換は提供しない**。
+   * `transform` が `null` なら恒等。`target`（今の時点の格子）を渡すと各点に `outOfFov` が付く。
+   * 座標は丸めず、変換が返せなければ NaN（0 で埋めない）。**結果は「候補位置」で、位置合わせの精度（mm）は保証しない**。
+   */
+  projectPoints: (
+    transform: unknown | null,
+    points: ReadonlyArray<readonly [number, number, number]>,
+    target?: PluginVolumeGrid,
+  ) => PluginProjectedPoint[];
+  /**
    * **表示位置を移動する**。結果の一覧から「その ROI のスライス」へ飛ぶ用途。**0.1.13 以降**。
    *
    * <p>範囲外は端に丸める。**読み出し（`getPixelData`）とは別**にしてあるので、
@@ -1936,6 +3098,51 @@ export interface Viewer2DPluginHost extends PluginHostBase {
    * 永続化が要るならプラグイン側で保存すること。
    */
   setRoiMeta: (roiUid: string, patch: Record<string, string>) => boolean;
+  /**
+   * **ROI（楕円・矩形）を、表示中のスライスへ作る。**（次の版以降）`tileId` 省略時は対象タイルの先頭。
+   *
+   * <p>中心は、患者座標 LPS（mm）の `centerLps`、または表示中のスライスの画素座標 `[列, 行]` の `centerPx`
+   * （`getRois()` の `points` と同じ座標。2D の画素だけを扱うプラグイン用）の**どちらか一方**。LPS の中心は表示中の
+   * スライスの面内であること。面外は `off-slice` で拒否される（黙って別のスライスへ作らない）。成功すると、作った ROI の中心（LPS）も返る。半径（矩形は半幅）`radiiMm` は**表示の水平・垂直方向**の mm。
+   * 楕円・矩形は Cornerstone の定義で表示の軸に揃うため、回転・反転した表示でも、見えている向きの半径になる。
+   *
+   * <p>作った ROI には**本体が**出自の印（このプラグイン）とラベルを付けるので、ROI マネージャで見分けられる。
+   * 保存は本体が予約する。`removeCreatedRoi` で、**このプラグインが作った ROI だけ**を消せる
+   * （本体や他プラグインの ROI は消せない）。
+   *
+   * <p>**多角形・自由曲線も作れる**（`tool: "PolygonROI" | "FreehandROI"`）。頂点を `verticesLps`（LPS mm）か `verticesPx`（表示中スライスの画素座標）の
+   * **どちらか一方**で順に渡す（閉じるので始点を繰り返さない。多角形 3〜64 点、自由曲線 3〜256 点）。全頂点が表示中のスライスの面内であること。
+   * 自己交差・面積ゼロの形は `self-intersecting` / `degenerate` で拒否する。`radiiMm` / `centerLps` / `centerPx` は使わない。
+   * **長径・短径（RECIST の 2 軸）も作れる**（`tool: "Bidirectional"`）。`longAxisLps` と `shortAxisLps`（各軸の両端 2 点・LPS mm）、または
+   * `longAxisPx` と `shortAxisPx`（表示中スライスの画素座標）の**どちらか一方**で渡す。短径は長径に直交し、長径の線分と交わること（満たさない形は `bad-axes`）。
+   * 全点が表示中のスライスの面内であること。作った ROI は本体の長径・短径ツールで引いたものと同じ扱いで、端点を動かして直せる。
+   * **点 ROI も作れる**（`tool: "PointROI"`）。`centerLps` か `centerPx` の**どちらか一方**で 1 点だけ渡す（`radiiMm` は使わない。渡すと `bad-request`）。
+   * 本体の点 ROI ツールで置いたものと同じ扱いで、ドラッグで動かせる。`getRois()` では `points` が 1 点になる。
+   * **統計の文字を消せる**（`showStats: false`。省略は true。boolean 以外は `bad-request`。次の版以降）。ROI の脇と、表示設定が右下の一覧のときの一覧・番号に、面積・平均値などの文字を出さない
+   * （ROI が多くて文字が折り重なるとき用）。**統計の計算は止めない**（ROI マネージャの値・`getRois()` の統計は今までどおり）。出さないのはこのプラグインが作った ROI だけで、利用者の ROI・他のプラグインの ROI には効かない。
+   * 古い本体はこの項目を無視して統計の文字を出す（エラーにはならない）。
+   *
+   * <p>AI ツール（`effect: "write"`）の中から呼ぶ場合、その実行の前に本体が利用者の確認を出す。
+   * 失敗の理由: `bad-request`（ツール・数値が不正）／`off-slice`／`too-large`（半径が画像の大きさを超える）／
+   * `self-intersecting`／`degenerate`（多角形・自由曲線のみ）／`no-geometry`／`no-image`／`thick-slab`（ThickSlab 表示中は作れない）／`failed`。
+   */
+  createRoi: (
+    tileId: string | undefined,
+    req: {
+      tool: "EllipticalROI" | "RectangleROI" | "PolygonROI" | "FreehandROI" | "PointROI";
+      centerLps?: [number, number, number];
+      centerPx?: [number, number];
+      radiiMm?: [number, number];
+      verticesLps?: [number, number, number][];
+      verticesPx?: [number, number][];
+      label?: string;
+      showStats?: boolean;
+    },
+  ) => { ok: true; roiUid: string; centerLps: [number, number, number] } | { ok: false; reason: "bad-request" | "off-slice" | "no-geometry" | "too-large" | "no-image" | "thick-slab" | "self-intersecting" | "degenerate" | "bad-axes" | "failed" };
+  /** `createRoi` で**このプラグインが作った** ROI だけを消す（ロック中・他の ROI は消えず false）。（次の版以降） */
+  removeCreatedRoi: (roiUid: string) => boolean;
+  /** `showLabelVolume` で**このプラグインが出した** Mask（返った `segmentationId`）だけを消す（本体・他プラグイン・利用者の Mask、ロック中は消えず false）。 */
+  removeLabelVolume: (segmentationId: string) => boolean;
   /**
    * ROI の追加・変更・削除を購読する。返り値を呼ぶと解除（ダイアログを閉じるときは必ず解除する）。
    * **何が変わったかは渡さない**ので、通知を受けたら `getRois()` を読み直すこと。
@@ -2049,6 +3256,95 @@ export interface Viewer2DPluginHost extends PluginHostBase {
     opts: PluginCurveFrameOptions,
   ) => PluginCurveFrame[];
   /**
+   * **中心線に直交する断面でマスクの内腔を測る**（H76・仮番号）。面積・等価径・最小幅を、弧長 `spacingMm` ごとに返す。
+   * 血管モデル（`registerVesselModel`）の `diameterMm` を作る素材。`diameterMethod` は等価径なら
+   * `"mask-equivalent-area"`、最小幅なら `"mask-min-width"`。
+   *
+   * <p>本体は**幾何だけ**を測る（マスクは 0/1。HU・造影濃度・石灰化・どの枝がどの血管かは解釈しない）。
+   * 返るフレームは弧長 0・間隔ごと・終点（最後だけ間隔が短い）。**`positionWorld` をそのまま区間の `points`、
+   * `equivalentDiameterMm` を `diameterMm` にすれば 1 点ごとの径になる**（H41 の疎な頂点に径を載せると、
+   * 頂点の間は補間されて径の分布が崩れる）。
+   * `maxRadiusMm` に既定値は無い。数えるのは**中心を含む 4 連結成分だけ**（隣の血管は混ざらない）。
+   *
+   * <p>🔴 **測れない断面は null**（0 や近くの別の構造の値で埋めない）: 中心がマスクの外・成分が走査半径の縁に触れた・
+   * `excludeNear` で外した。
+   *
+   * <p>🔴 **分岐点の近傍は信頼できない**（他枝の内腔が断面に入る。合成の Y 字〔幹 4.0・枝 3.0 mm〕で、節点をまたぐ経路の
+   * 節点付近は +0.5 mm 過大、または縁に触れて null になった。過大になる場合は自動では検出できない）→
+   * `excludeNear` に H41 の分岐節点（`degree >= 3`）を渡すこと。
+   *
+   * <p>精度（合成の直円柱での実測）: 等価径は真値の ±2% 程度（直径 2〜6 mm・ボクセル 0.25〜0.5 mm）、
+   * **最小幅は +0.1〜0.35 mm 大きく出る**。どちらもマスクの作り方に依存し、ボクセル間隔より細い血管は測れない。
+   * 狭窄の評価には等価径を使うこと。入力が壊れていれば `{ok:false, error}`。
+   */
+  measureMaskCrossSections: (
+    mask: PluginMaskInput,
+    polylineWorld: readonly [number, number, number][],
+    opts: CrossSectionOptions,
+  ) => CrossSectionResult;
+  /**
+   * **中心線グラフ（H41）を根から木に向き付ける**（H77・仮番号）。枝ごとに点列を根→先にそろえ、`parentId` を付ける。
+   * 出力の `segments` に `diameterMm` を足せばそのまま `registerVesselModel` の区間になる。
+   *
+   * <p>根は**端点（degree 1）の節点**。木でない（ループ・多重辺・非連結）・根が無い・根が端点でない場合は
+   * `{ok:false, error}`。どの端点が根（大動脈側など）かはプラグインが決める。
+   */
+  orientCenterlineGraph: (graph: PluginCenterlineGraph, rootNodeId: number) => OrientResult;
+  /**
+   * **中心線を渡して、本体の Curved MPR 窓を開く**（H73）。渡すのは制御点（患者 LPS mm・2 点以上）と
+   * 見え方のオプションだけで、再構成・表示・保存は本体が行う。窓には「プラグイン <名前> が指定した
+   * 中心線」の札が出る（出所は host が入れる）。窓が既に開いていれば、その窓の中心線が置き換わる。
+   *
+   * <p>🔴 戻り値は**検証と起動要求まで**（2 点未満・非有限・同一点・開いていないシリーズは `ok:false`
+   * で窓を開かない）。ボリュームの範囲外の点は戻り値では返せず、窓の警告として出る。
+   * `options.frameMode` の省略時は `ROTATION_MINIMIZING`（血管向け）。
+   */
+  openCurvedMpr: (spec: PluginCurvedMprSpec) => Promise<PluginCurvedMprResult>;
+  /**
+   * **視点とクリップ面を指定して、本体の 3D ビューアを開く**（**次の本体の版以降**）。渡すのは患者座標（LPS mm）の
+   * 視線・上・注視点とクリップ面だけで、描画・操作・計測は本体が行う。3D 窓には「プラグイン <名前> の視点: <title>」の札と
+   * ［指定に戻す］が出る（出所は host が入れる）。窓が既に開いていて同じシリーズなら、画面を読み直さず視点と札だけが変わる。
+   * 別のシリーズなら従来どおり読み直す。利用者はその後ドラッグで自由に回せる。
+   *
+   * <p>規約: **画面右 = 視線 × 上**（右手系）。`up` は本体が直交化して `applied.up` に返す（視線と平行なら拒否）。
+   * クリップ面は **法線の向く側を残す**（最大 6 枚）。`mode` は VR / MIP / MINIP。
+   *
+   * <p>🔴 戻り値は**検証と起動要求まで**（開いていない・一時・連結のシリーズ、視線 0、上が視線と平行、法線 0、
+   * 面が 7 枚以上、不正な `mode` などは `ok:false` で窓を開かない）。窓は非同期に開くので、描けたかどうかは分からない。
+   * シネマティック（パストレーサ）の表示中はクリップ面を表示できない（札に出る）。
+   */
+  openViewer3d: (spec: PluginViewer3dSpec) => Promise<PluginViewer3dResult>;
+  /**
+   * 頂点ごとの値つきのメッシュを 3D 窓の物体として出す（**次の本体の版以降**）。値は赤（範囲の下端）→青（上端）、値なしはグレー。
+   * 戻りは検証と起動要求まで（頂点数と値の数の不一致・範囲外の頂点番号・非有限・有限値なし・範囲が退化・上限超え
+   * （頂点 1,000,000・三角形 2,000,000）は `ok:false`）。同じ `key` は置き換える。出自と `disclaimer` は本体がそのまま出す。
+   * 物体は埋め込み（クリップ）にできない。メッシュは保存されない。
+   */
+  showSurfaceValues: (spec: PluginSurfaceValuesSpec) => Promise<PluginSurfaceValuesResult>;
+  /**
+   * 線の束（線維の追跡結果など）を 3D 窓の物体として出す（**次の本体の版以降**）。線のまま描く（管にしない）。
+   * 線を初めて足したとき、3D 窓は `view`（既定は 3 断面）へ切り替わる。同じ `key` は置き換える（表示は変えない）。
+   * 戻りは検証と起動要求まで（offsets の形の誤り・2 点未満の線・非有限の座標・色の数の不一致・上限超え
+   * （点 2,000,000・線 200,000）・開いていないシリーズは `ok:false`）。出自と `disclaimer` は本体がそのまま出す。
+   * 線の束は埋め込み（クリップ）にできず、表面の機能の対象にならない。保存されない。シネマティック表示中は見えない。
+   * 古い本体には無い（呼ぶ前に `typeof host.showLines === "function"` を確かめる）。
+   */
+  showLines: (spec: PluginLinesSpec) => Promise<PluginLinesResult>;
+  /**
+   * **プラグインが計算した値の画像を、2D ビューアの普通のタイルとして開く**（**次の本体の版以降**）。
+   * ADC・cDWI のような float のボリュームを、**マップを C 次元にして 1 枚のタイル**に出す。
+   * W/L・ズーム・プローブ・ROI・値の読み取りなど通常のシリーズビューの道具がそのまま効く。
+   *
+   * <p>🔴 **保管庫には保存されない一時シリーズ**（見出しに「（未保存）」）。その上の ROI も保存されない。
+   * 3D・MPR・Slicer などの単一シリーズ前提の操作は本体が止め、他のプラグインの `getTargets()` の
+   * 既定の対象にも入らない（`tileId` を明示すれば `getRois`・`getPixelData` で読める）。
+   * 一時タイルを参照にした保存系の host API は `transient-reference` で拒否される。
+   *
+   * <p>失敗は理由つきの例外（参照を解決できない・マップが無い・スライス数の不一致・窓が無い・
+   * マップ間で `dims` が違う）。出所（プラグイン名）は本体が入れる。
+   */
+  openTransientSeries: (spec: PluginTransientSeriesSpec) => Promise<PluginTransientSeriesHandle>;
+  /**
    * **シリーズビューパネルをそのまま貸す**（H34・**0.2.1 以降**）。W/L バー・スライダ・
    * ThickSlab・参照線・計測・シネ、そして**フュージョン重畳**が丸ごと付いてくる。
    *
@@ -2073,6 +3369,14 @@ export interface Viewer2DPluginHost extends PluginHostBase {
    * （**未知の種別は拒否される**。黙って落とすと「入れたはずの計測が無いレポート」になるため）。
    */
   saveStructuredReport: (tileId: string | undefined, req: SrRequest) => Promise<SrResult>;
+  /**
+   * **PDF の文書を DICOM（Encapsulated PDF）として検査に足す**（本体の次の版以降。それより前の本体には
+   * このメソッドが無いので、`typeof host.saveEncapsulatedPdf === "function"` で確かめる）。
+   *
+   * <p>本体が必ず確認ダイアログを出す。患者・検査の属性は本体が表示中の検査から引き継ぐ
+   * （指定できない）。`pdf` は `host.renderPdf` の戻り値（32 MiB まで）。
+   */
+  saveEncapsulatedPdf: (tileId: string | undefined, req: PdfDocumentRequest) => Promise<SrResult>;
   /**
    * マスクを **DICOM SEG（セグメンテーション）** として保存する。**0.2.2 以降**。
    *
@@ -2113,12 +3417,107 @@ export interface ExportGrid {
   sliceStep: [number, number, number];
 }
 
+/** `saveVolumeSeries` の要求。 */
+export interface PluginVolumeSeriesRequest {
+  /**
+   * 患者・検査を引き継ぐシリーズ。省略すると**元の無いデータ（数値ファントムなど）として新しい検査**になる
+   * （患者名・ID は `PHANTOM`）。
+   */
+  reference?: { studyUid: string; seriesUid: string };
+  /** 格子が参照と同じ座標系にあるとき true（FrameOfReferenceUID を引き継ぐ）。省略は別の座標系。 */
+  sameFrameOfReference?: boolean;
+  /** 新しい格子。`loadVolume` が返す形と同じ。 */
+  grid: ExportGrid;
+  /** z-major（長さ = dims の積）。 */
+  data: Float32Array;
+  /** 省略は参照シリーズと同じ。参照が無いときは必須（PT は不可）。Parametric Map では無視して OT。 */
+  modality?: "CT" | "MR" | "PT" | "NM" | "OT";
+  /** `data` の単位。PT / NM では必須。 */
+  unit?: string;
+  /** NaN / Infinity を埋める値。含むのに指定が無ければ拒否（Parametric Map では使わず NaN のまま保存）。 */
+  background?: number;
+  window?: { center: number; width: number };
+  /** 指定すると Parametric Map（実数のまま。確率マップなど）として保存する。 */
+  parametricMap?: {
+    /** 16 文字まで。ContentLabel にもなる。 */
+    label: string;
+    /** 64 文字まで。ContentDescription にもなる。 */
+    explanation: string;
+    /** UCUM。単位なしは `1`。 */
+    unitCode: string;
+    unitMeaning: string;
+  };
+  seriesDescription: string;
+  derivationDescription?: string;
+  algorithm?: PluginAlgorithm;
+}
+
+export interface PluginVolumeSeriesResult {
+  ok: boolean;
+  /** ユーザーが確認ダイアログで拒否した。 */
+  cancelled?: boolean;
+  studyInstanceUid?: string;
+  seriesInstanceUid?: string;
+  sopInstanceUids?: string[];
+  error?: string;
+}
+
+/** 画像 1 枚の上の図形・文字。座標は画素座標 `[列, 行]`（左上隅が (0,0)。`getRois()` の `points` と同じ）。 */
+export type PluginAnnotationItem = { sopInstanceUid: string; frameNumber?: number } & (
+  | { type: "box"; from: [number, number]; to: [number, number] }
+  /** `to` が矢の先。 */
+  | { type: "arrow"; from: [number, number]; to: [number, number] }
+  | { type: "polyline"; points: Array<[number, number]>; closed?: boolean }
+  | { type: "point"; at: [number, number] }
+  | { type: "text"; at: [number, number]; text: string }
+);
+
+export interface PluginAnnotationStateRequest {
+  /** 図形が乗る画像のシリーズ。患者・検査もここから引き継ぐ。 */
+  reference: { studyUid: string; seriesUid: string };
+  items: PluginAnnotationItem[];
+  seriesDescription?: string;
+  /** ContentLabel（大文字・数字・_ の 16 文字に整える）。 */
+  label?: string;
+  algorithm?: PluginAlgorithm;
+}
+
+export interface PluginAnnotationStateResult {
+  ok: boolean;
+  cancelled?: boolean;
+  seriesInstanceUid?: string;
+  sopInstanceUid?: string;
+  error?: string;
+}
+
 /** DICOM SEG 保存の要求。**0.2.2 以降**。 */
+/**
+ * 保存する結果を計算したアルゴリズム（AI のモデルなど）の来歴。**結果が AI などの計算で作られたときは渡してください。**
+ * DICOM には、SEG は区域ごと、計測 SR は計測値ごと、派生シリーズは ContributingEquipmentSequence に書きます。
+ * 渡さなければ今までどおりです（SEG は `MANUAL`）。
+ */
+export interface PluginAlgorithm {
+  /** 計算だけなら `AUTOMATIC`、利用者の手が入るなら `SEMIAUTOMATIC`。 */
+  type: "AUTOMATIC" | "SEMIAUTOMATIC";
+  /** モデル（アルゴリズム）の名前。64 文字まで。 */
+  name: string;
+  /** モデルの版。64 文字まで。 */
+  version: string;
+  /** 重みの SHA-256（16 進 64 文字）。 */
+  weightsSha256?: string;
+  /** 実行環境。512 文字まで。 */
+  environment?: string;
+}
+
 export interface SegmentationRequest {
+  /** 結果を AI などで計算したときの来歴（次の版以降）。 */
+  algorithm?: PluginAlgorithm;
   /** 幾何・患者の継承元。**`loadVolume` で読んだのと同じシリーズ**を指すこと。 */
   reference: PluginSeriesRef;
   grid: ExportGrid;
   seriesDescription?: string;
+  /** 病変の追跡 ID（計測 SR の `trackingId` と同じ値を渡すと、同じ病変として結べる）。 */
+  trackingId?: string;
   segments?: Array<{
     label: string;
     /** RGB 0..255。 */
@@ -2184,6 +3583,10 @@ export interface RtDoseResult {
 /** 本体レポートへ差し込む解析結果。**0.2.2 以降**。 */
 /** 計測レポートの保存要求。**0.1.12 以降**。 */
 export interface SrRequest {
+  /** 結果を AI などで計算したときの来歴（次の版以降）。 */
+  algorithm?: PluginAlgorithm;
+  /** 内容がどの検査についてのものか。指定すると、タイルの検査と違えば保存しない（本体の次の版以降）。 */
+  studyInstanceUid?: string;
   /** シリーズ説明（一覧に出る。`[Plugin] ` が前置される）。 */
   seriesDescription?: string;
   /** 文書タイトル（自由文）。 */
@@ -2196,6 +3599,20 @@ export interface SrRequest {
   findings?: { label: string; text: string }[];
 }
 
+/** `host.saveEncapsulatedPdf()` の要求。 */
+export interface PdfDocumentRequest {
+  /** 文書がどの検査についてのものか（`ViewerTarget.studyUid`）。タイルの検査と違えば保存しない。 */
+  studyInstanceUid: string;
+  pdf: Uint8Array;
+  documentTitle?: string;
+  seriesDescription?: string;
+}
+
+export interface SrShape {
+  graphicType: "POINT" | "POLYLINE" | "POLYGON" | "ELLIPSE" | "CIRCLE";
+  points: number[];
+}
+
 export interface SrMeasurementGroup {
   /** 病変の追跡 ID（時系列で同じ病変を結ぶ鍵。**必須**）。 */
   trackingId: string;
@@ -2206,6 +3623,10 @@ export interface SrMeasurementGroup {
   /** 計測した画像。省略時は表示中シリーズが使われる（SOP を省略すると画像参照なし）。 */
   seriesInstanceUid?: string;
   sopInstanceUid?: string;
+  /** 多フレーム画像の何番目のフレームか（1 始まり）。単一フレーム画像では省く。 */
+  frameNumber?: number;
+  /** 計測した図形。`points` は画像上の座標の x, y の並び（左上の画素の左上の角が (0,0)）。 */
+  shape?: SrShape;
   measurements: {
     /**
      * 計測種別。**0.2.2 以降**で線量系が増えた。未知の種別は本体が拒否する。
@@ -2227,9 +3648,24 @@ export interface SrMeasurementGroup {
       // H66 の定量（fw/ct-quant-design.md §6）。meanValue・stdDev は unit 必須（HU / SUV を取り違えない）。meanValue は負も可
       | "area"
       | "meanValue"
-      | "stdDev";
+      | "stdDev"
+      // 汎用の種別。どの量かは `name` で書く。percent・ratio・score は `name` 必須。標準コードは確認できていないので私用スキーム
+      | "percent"
+      | "ratio"
+      | "score"
+      | "perimeter"
+      | "diameter"
+      | "distance"
+      | "angle";
     value: number;
     unit?: string;
+    /**
+     * 量の名前（例 "Ejection fraction"）。SR の NUM の修飾として書かれる。
+     * `percent`・`ratio`・`score` は必須（無いと何の値か決まらないので拒否される）。
+     * 既定の単位: percent `%` ／ ratio `1` ／ score `{score}` ／ perimeter・diameter・distance `mm` ／ angle `deg`。
+     * 負値は percent・distance だけ受ける。
+     */
+    name?: string;
   }[];
 }
 
@@ -2280,6 +3716,15 @@ export interface MainScreenPluginHost extends PluginHostBase {
   saveStore: (json: string, opts: { patientKey: string; version?: number | null }) => Promise<PluginStoreSaveResult>;
   /** 保存領域を消す（H42）。 */
   deleteStore: (patientKey: string) => Promise<boolean>;
+  /**
+   * シリーズ 1 本をボリュームとして読む（H10 と同じ・**次の本体の版以降**。古い本体には無いので、在るかを確かめて使う）。
+   * メイン画面には開いているタイルが無いので、**`ref.studyUid` は必須**（無ければ `null`）。
+   */
+  loadVolume: (ref: PluginSeriesRef, onProgress?: (loaded: number, total: number) => void) => Promise<PluginVolume | null>;
+  /** 読み込み前の大きさの見積り（**次の本体の版以降**）。`ref.studyUid` は必須。 */
+  estimateVolume: (ref: PluginSeriesRef) => Promise<PluginVolumeEstimate | null>;
+  /** マスクを 3D 細線化して中心線グラフにする（H41 と同じ・**次の本体の版以降**）。 */
+  extractCenterline: (mask: PluginMaskInput, opts?: PluginCenterlineOptions) => PluginCenterlineGraph | null;
 }
 
 export type PluginHost = Viewer2DPluginHost | MainScreenPluginHost;
@@ -2294,7 +3739,65 @@ export type PluginHost = Viewer2DPluginHost | MainScreenPluginHost;
  */
 export interface PluginModule {
   activate(host: PluginHost): void | Promise<void>;
+  /**
+   * AI アシスタントから呼ばれるツールの実装。`plugin.json` の `permissions` に `"ai-tools"`、`aiTools` に同名の宣言が要る
+   * （無いものは呼ばれない）。宣言の `effect` は `"read"`・`"display"`・`"write"`。`"write"`（データを変える）は**実行のたびに本体が
+   * 利用者の確認を出し**、拒否されると呼ばれない。2D 窓が呼び出し時にだけ読み込み、`activate` は呼ばない。
+   * 🔴 **宣言を超える `host` の呼び出しは止まる**: `"read"` は読み取りと計算、`"display"` はそれに表示・遷移まで。保存・ROI の作成や変更・
+   * 外部への送信など書き込み系のメンバに触れた時点で、ツールは `effect-violation` で失敗する（例外を握りつぶしても失敗になる）。
+   * 書き込みをするツールは `"write"` と宣言すること。
+   * 待ち時間は既定 30 秒。外部計算機のように時間のかかるツールは、宣言に整数 `timeoutSec`（5〜900）を書くと、その秒数まで待つ
+   * （範囲外はそのツールが無効になる。利用者の確認の経路は変わらない）。
+   * 戻り値は JSON にできる値（深さ 3・4 KB まで）。AI には信用できないデータとして渡る。
+   */
+  aiTools?: Record<string, (args: Record<string, unknown>, host: PluginHost) => unknown | Promise<unknown>>;
+  /**
+   * 他のプラグインから呼ばれるサービスの実装（H80）。`plugin.json` の `services`（と `callableBy`）に同名の宣言が要る。
+   * 呼び出し時にだけ読み込み、`activate` は呼ばない。引数は宣言した仕様で検証済み。宣言の `effect` を超える `host` の呼び出しは
+   * `effect-violation` で止まる。戻り値は JSON にできる値（1 MB まで）。能力名（`capability`）と契約の版（`contract`・MAJOR.MINOR）を
+   * 宣言する。**同じ MAJOR の中は追加のみ**（必須引数の追加・結果の項目の削除・意味の変更は MAJOR を上げる）。
+   */
+  services?: Record<string, (args: Record<string, unknown>, host: PluginHost) => unknown | Promise<unknown>>;
 }
+
+
+/**
+ * `host.plugins.listServices` の 1 件（H80）。`compatible: false` のときは `reason` つきで、呼んでも失敗する
+ * （`contract-mismatch`。モデルの確認が理由なら `model-not-confirmed`）。
+ */
+export interface PluginServiceListing {
+  pluginId: string;
+  pluginName: string;
+  pluginVersion: string;
+  service: string;
+  capability: string;
+  contract: string;
+  effect: "read" | "display" | "write";
+  description: string;
+  /** 呼べるか。契約・版の範囲に加え、「確認済みだけ使う」がオンで使えるモデルが無いときも false。 */
+  compatible: boolean;
+  reason?: string;
+  /** この能力で使うと申告されたモデルと確認状態。申告が無ければ付かない。 */
+  models?: PluginServiceModel[];
+}
+
+/** {@link PluginServiceListing.models} の 1 件。`selectable: false` は「確認済みだけ使う」で使えないモデル。 */
+export interface PluginServiceModel {
+  modelId: string;
+  name: string;
+  version: string;
+  status: "CONFIRMED" | "NONCOMMERCIAL" | "UNCONFIRMED";
+  selectable: boolean;
+}
+
+export interface PluginCallOptions {
+  /** 実行待ちの上限（ミリ秒）。宣言した `timeoutSec` より長くはできない。 */
+  timeoutMs?: number;
+}
+
+export type PluginCallOutcome =
+  | { ok: true; data: unknown; provider: { pluginId: string; pluginVersion: string; service: string; capability: string; contract: string } }
+  | { ok: false; error: string; message: string };
 
 /** `host.file.saveJobArtifact()` の指定（H53）。 */
 export interface PluginSaveArtifactOptions {
@@ -2425,3 +3928,56 @@ export interface PluginMicroscopyImported {
 export type PluginMicroscopyImportOutcome =
   | { ok: true; studyInstanceUid?: string; imported: PluginMicroscopyImported[] }
   | { ok: false; error?: string; cancelled?: boolean; studyInstanceUid?: string; imported: PluginMicroscopyImported[] };
+
+/** H78: 書き出す 1 シリーズ。 */
+export interface PluginNiftiExportRequest {
+  studyUid: string;
+  seriesUid: string;
+}
+
+export type PluginNiftiExportOutcome =
+  | {
+      ok: true;
+      /** 書き出した .nii.gz の絶対パス（そのプラグインの一時フォルダの下）。 */
+      path: string;
+      bytes: number;
+      /** 書き出したインスタンス数（4D は位置×時相）。 */
+      slices: number;
+      /** 時相の数（3D は 1）。 */
+      frames: number;
+      /** 時相の間隔（秒）。決まらないとき（不明・不均一）と 3D は null（推測の値は返さない）。 */
+      timeStepSec: number | null;
+    }
+  | { ok: false; error: string };
+
+/** H79: 取り込む NIfTI。 */
+export interface PluginNiftiImportRequest {
+  /** プラグインの一時フォルダの下の .nii / .nii.gz（.hdr/.img の対も可）。 */
+  path: string;
+  /** サイドカー JSON（任意。同じ一時フォルダの下）。 */
+  sidecar?: string;
+  /** 元のファイル名（確認画面に出る）。 */
+  sourceName?: string;
+  patient: { patientId: string; patientName?: string; birthDate?: string; sex?: string };
+  /** 既定は MR。 */
+  modality?: string;
+  studyDescription?: string;
+  seriesDescription?: string;
+  seriesNumber?: number;
+  /** 既存の検査に足すとき。 */
+  studyInstanceUid?: string;
+  /** 値の単位（UCUM のコード・16 文字以内。省略・"1" は単位なし）。 */
+  valueUnit?: string;
+}
+
+export type PluginNiftiImportOutcome =
+  | {
+      ok: true;
+      studyInstanceUid: string;
+      seriesInstanceUid: string;
+      slices: number;
+      phases: number;
+      /** 向きが NIfTI に無く、本体が合成した（患者座標の向きは保証されない）。 */
+      geometrySynthesized: boolean;
+    }
+  | { ok: false; error?: string; cancelled?: boolean };
