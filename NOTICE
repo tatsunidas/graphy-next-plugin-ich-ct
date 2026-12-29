@@ -1,0 +1,19 @@
+graphy-next-plugin-ich-ct
+Copyright (C) Visionary Imaging Services, Inc.
+Code license: AGPL-3.0-or-later (see LICENSE).
+
+The model is NOT part of this repository or its release packages. It is downloaded at run time from the
+location published by its authors, and it is licensed separately from this plugin.
+
+Method and model
+  Wu AN, Portafaix A, Pilon D, Cusson T, Panetta L, Noël MJ, Nehme A, Gomes Padilha I, Dumouchel C,
+  Theaud G, Bensemain M, Gioia LC, Kadoury S, Letourneau-Guillon L. Multiclass segmentation of
+  intracerebral hemorrhage, intraventricular hemorrhage, and perihematomal edema: public CT dataset and
+  benchmark model. Radiology Advances. 2026;3:umag036. https://doi.org/10.1093/radadv/umag036 (CC BY 4.0)
+  Model distribution: IIPS-Docker, https://github.com/llgneuroresearch/IIPS-Docker
+  The repository is licensed CC BY-NC 4.0; it does not state whether this applies to the weights.
+  The authors state that IIPS is intended for research use only and is not approved by any regulatory authority.
+
+nnU-Net (installed on the compute endpoint, not bundled): Apache-2.0
+  Isensee F, et al. nnU-Net: a self-configuring method for deep learning-based biomedical image
+  segmentation. Nat Methods. 2021;18:203-211.

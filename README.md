@@ -1,151 +1,90 @@
-# GRAPHY-Next プラグイン テンプレート
+# 脳出血 CT セグメンテーション（vis-ich-ct）— GRAPHY-Next プラグイン
 
-GRAPHY-Next のプラグインを作るための最小の雛形です。GitHub の「**Use this template**」で自分のリポジトリを作り、
-プラグインを書いて、**Release タグ**で配布します。GRAPHY-Next の利用者は、プラグインマネージャ
-（環境設定 ＞ プラグイン）から導入できます。索引に載せると「見つける」の一覧にも出ます（下の「索引に載せる」）。
+> **研究・教育用。診断機器ではない。** Research use only — not a diagnostic device.
 
-ライセンスは MIT です（`LICENSE`）。この雛形から作ったプラグインは、公開・非公開、オープンソース・商用を問わず、自由に配布できます。
+単純（非造影）の頭部 CT から、次の 3 つを分割して体積を測ります。
 
-## 中身
+- **ICH**（脳内出血）: 脳の実質の中の出血
+- **IVH**（脳室内出血）: 脳室の中へ広がった出血
+- **PHE**（血腫周囲浮腫）: 血腫の周りのむくみ
 
-```
-plugin.json                     ← 必須。マニフェスト（id/name/version/engines/contributes/ui …）
-ui.js                           ← フロント面（ES モジュール・ビルド不要）。activate(host) を export
-graphy-plugin.d.ts              ← エディタ型補完用（ビルド不要。ui.js から参照）
-LICENSE                         ← MIT。自分のプラグイン用に年と名前を書き換える
-.github/workflows/release.yml   ← タグ push で <id>-<version>.zip + .sha256（+ 署名）を作り Release に添付
-backend-optional/               ← 任意。Java のバックエンド面（重い計算・standalone のみ）
-```
+モデルは Wu AN, et al. *Radiology Advances* 2026;3:umag036（[doi](https://doi.org/10.1093/radadv/umag036)）の公開モデル
+（[IIPS](https://github.com/llgneuroresearch/IIPS-Docker)・nnU-Net 3d_fullres・5 fold）です。
 
-## クイックスタート（署名つきで Release を出すまで）
+## モデルのライセンス（先に読んでください）
 
-1. 「**Use this template**」で自分のリポジトリを作る（**公開**リポジトリにする。索引に載せるのに必要）。
-2. `plugin.json` を編集する（`id` を一意に、`name` / `version` / `author` / `homepage` / `license` を自分用に）。`LICENSE` の年と名前も直す。
-3. `ui.js` の `activate(host)` を実装する。
-4. **署名鍵を作る**（1 回だけ。下の「署名」）。公開鍵 `minisign.pub` をリポジトリ直下にコミットし、秘密鍵をリポジトリの secrets に登録する。
-5. `plugin.json` の `version` を上げ、同じ版で**タグ `v<version>`** を push する（例 `v0.1.0`）。
-   GitHub Actions が `<id>-<version>.zip`（直下に `plugin.json`）・`.sha256`・`.minisig`・`minisign.pub` を Release に添付する。
-   タグと `plugin.json` の版が違うと CI が止まる。
-6. Release の資産が 4 つ（zip・sha256・minisig・minisign.pub）揃っていることを確認する。
-7. GRAPHY-Next の環境設定 ＞ プラグイン ＞「URL / ZIP」に `owner/repo` を入れて導入してみる（導入には「プラグインの導入を許可する」の ON が要る）。
-8. 他の人に見つけてもらうには、索引に載せる（下の「索引に載せる」）。
+**このプラグインのコードと、モデルは別のライセンスです。** コードは AGPL-3.0-or-later です。
+モデルは同梱せず、実行時に計算機が著者の配布元から取得します。配布元のリポジトリは **CC BY-NC 4.0（非営利のみ）** で、
+重みへの適用は明記されていません。著者は研究目的に限るとしています。
+**営利目的の利用者は、著者の許諾なしには使えない可能性があります。** 初回は画面で確認のチェックが必要です。
 
-> ローカルで試すだけなら、`plugin.json` と `ui.js` を GRAPHY-Next のプラグインフォルダ
-> （`<appData>/GRAPHY-Next/plugins/<id>/`）へ直接置いてアプリを再起動してもよい。
+## 使い方
 
-## plugin.json のフィールド
+1. 環境設定 ＞ 外部の計算機 で Google にログインします（Colab の GPU T4 が使われます）。
+2. 2D ビューアで頭部の単純 CT（軸位断）を開き、「解析」＞ **AI** ＞ **脳出血 CT セグメンテーション**。
+3. ライセンスを確認して「実行」。送る前に本体が同意の画面を出します（送るのは匿名化したこのシリーズだけです）。
+4. 体積と平均 CT 値の表が出て、ROI マネージャに ICH・IVH・PHE が読み込まれます。「SEG で保存」「SR で保存」「CSV で保存」。
 
-| キー | 必須 | 説明 |
+初回（と、Colab のランタイムが作り直されるたび）は、計算機が約 3.4 GB のモデルを取得します。
+取得した内容は大きさと SHA-256 を固定して照合し、配布元が差し替えられていたら止まります。
+
+必要な本体: GRAPHY-Next **0.11.1 以降**。
+
+## ガントリーチルト補正
+
+傾けて撮った CT は、スライスが斜めに積まれています。計算機の上で、各スライスを面内で平行移動して直交した格子にしてから
+推論し、結果は元のスライスに戻します（体積は本体が元の格子で測ります）。傾いた画像の精度は、論文では確かめられていません。
+
+## 使えないシリーズ
+
+- CT 以外、軸位断でないもの、面内が 90 度回った向きのもの
+- スライスの間隔が揃っていないもの（本体のボリューム読み込みと同じ基準: 等間隔からのずれが 0.01 mm と間隔の 1% の大きい方以下）
+- 同じ位置のスライスがあるもの、向きや大きさの違う画像が混ざるもの、8 枚未満、マルチフレーム
+
+## 論文が報告した性能（外部検証 183 例・1 施設）
+
+| | Dice 中央値 | 体積の ICC | 体積差（モデル − 正解）の平均 [95% 一致限界] mL |
+|---|---|---|---|
+| ICH | 0.90 | 0.98 | +0.02 [−14.17, +14.21] |
+| IVH | 0.67（1 mL 超では 0.75） | 0.84 | −1.91 [−18.61, +14.78] |
+| PHE | 0.53 | 0.80 | +11.15 [−17.88, +40.18] |
+
+- PHE は大きめに出ます。小脳・脳幹の PHE は一致が特に低い（Dice 0.20）。
+- ICH と IVH が接する所は、専門家でも境界が分かれます。
+- 学習データのスライス厚は 3〜6.7 mm。小児、外傷など他の原因の出血、急性期以外は確かめられていません。
+- **この表は論文の値で、このプラグインで測り直したものではありません。**
+
+## このプラグインで確かめたこと（2026-12-29）
+
+GRAPHY-Next（main）から Colab の T4 で実行し、保存した SEG を正解マスクと比べました。
+データは RSNA MIRA の脳出血多分類セグメンテーションから 10 症例（代表 3・無作為 7）です。
+
+| | Dice 中央値（範囲） | 体積差（出力 − 正解）の平均（絶対値の最大）mL |
 |---|---|---|
-| `id` | ✅ | 一意な ID（`[A-Za-z0-9._-]`）。フォルダ名と揃えると分かりやすい |
-| `name` | ✅ | メニュー表示名 |
-| `version` | ✅ | 版（semver）。**リリースタグ `v<version>` と一致必須** |
-| `engines.graphy` | 推奨 | 対応するコアの範囲（例 `">=0.1.0 <0.3.0"`）。マネージャが互換判定に使う |
-| `engines.os` | 推奨 | 対応 OS（`win32` / `darwin` / `linux`）。GRAPHY-Next は OS ごとにリリースが分かれるため、**導入前に実行中の OS と突き合わせて非対応なら拒否**する。JNI やネイティブバイナリを含むなら必ず絞る。省略＝OS 非依存 |
-| `contributes` | UI を出すなら | サーフェス配列。`"viewer2d.menu"` / `"viewer2d.menu.analysis"`（0.2.1 以降）/ `"mainscreen.menu"`（`"viewer2d.toolbar"` は予約） |
-| `ui` | UI を出すなら | フロント面 ES モジュールのファイル名（例 `ui.js`） |
-| `entrypoint` | backend 面を持つなら | `GraphyPlugin` 実装クラスの完全修飾名（`backend-optional/` 参照） |
-| `permissions` | 任意 | 要求権限（例 `"read-pixels"`）。導入時の同意画面に表示される（**強制はまだ無い**） |
-| `description`/`author`/`homepage`/`license` | 任意 | マネージャ一覧の表示・法務用 |
+| ICH（10 症例） | 0.955（0.937〜0.973） | +0.04（2.30） |
+| IVH（正解がある 6 症例） | 0.916（0.882〜0.958） | −0.24（0.76） |
+| PHE（10 症例） | 0.883（0.794〜0.924） | −0.09（8.10） |
 
-## 署名
+- ⚠ **このデータの大部分はモデルの学習に使われています。性能（汎化）の証拠ではありません。** 組み込みが正しいことの確認です。
+- 正解に IVH が無い 1 症例で、0.39 mL を出しました。
+- 359 症例すべてで、DICOM にしてから前処理した画素が、配布元の前処理（HU の切り詰め）と一致しました（推論なし）。
+- 傾きを 28°（このデータの傾きの最大に近い値）に模擬した 3 症例では、補正すると傾き無しとほぼ同じでした（Dice の差は 0.003 以内）。
+  補正を外すと下がる症例がありました（1 症例で ICH 0.944 → 0.905、IVH 0.901 → 0.842、PHE 0.864 → 0.836。残り 2 症例の差は 0.03 以内）。
+  元の画像を斜めに積み直した模擬で、実際に傾けて撮った画像では確かめていません。
+- 所要時間は 1 症例 2〜5 分（送信から結果まで）。初回はモデルの取得が 1〜2 分加わります。
+- 計算機は Colab で確かめました。アプリから「この PC」で実行する経路は確かめていません（計算機側のコードは CPU で単体実行して確認）。
+- Colab のランタイムの確保は数分かかり、Google 側で時間切れになることがあります（本体の表示は `operation-4`）。もう一度実行してください。
 
-署名は任意ですが、**索引に載せるには必須**です。署名があると、利用者の導入で次のようになります。
+## AI アシスタントから使う
 
-- **初回導入**: 署名が検証され、その鍵が記録される（確認画面が出る）
-- **2 回目以降の更新**: 同じ鍵で署名されていれば**確認画面なしで導入**される
-- **鍵が変わった / 署名が壊れている / 署名が無い**: 導入を**拒否**する（作者のすり替え・改竄の検知。実際の GitHub で確認済み）
+`ich_segment_run`（実行。本体の確認と、画像を送る同意が毎回出ます）と `ich_segment_undo`（出した結果を消す）。
+ライセンスの確認を画面で済ませていないと、実行されません。
 
-### 鍵を作って登録する
+## 開発
 
-```bash
-minisign -G -p minisign.pub -s minisign.key   # 鍵を作る（1 回だけ。パスフレーズを聞かれる）
-git add minisign.pub && git commit -m "add signing public key"   # 公開鍵はコミットしてよい
 ```
-
-- `minisign.key`（秘密鍵）は**リポジトリに入れない**。中身を GitHub の secrets `MINISIGN_SECRET_KEY` に、パスフレーズを `MINISIGN_PASSWORD` に登録する（Settings ＞ Secrets and variables ＞ Actions）。
-- 同梱の `release.yml` が、secrets があれば署名まで行う（未設定なら署名ステップは自動でスキップされ、署名なしの Release になる）。
-- パスフレーズ無しの鍵（`minisign -G -W`）でも署名できる（`MINISIGN_PASSWORD` は未設定でよい。実際の Release で確認済み）。パスフレーズ付きの鍵での CI 署名は、この雛形では未検証。
-- minisign は公式サイト（<https://jedisct1.github.io/minisign/>）から入れる。
-
-### 守ること
-
-- ⚠ **秘密鍵を失う・変える＝利用者は更新できなくなります**（拒否されます）。復旧は利用者がアンインストールして入れ直す以外にありません。鍵は必ず別の場所にも保管してください。
-- 利用者側は**初回導入で見た鍵を固定する**方式です。**最初に導入される前にリポジトリが乗っ取られた場合は、この仕組みでは防げません**（初回の鍵が攻撃者のものになる）。リポジトリのアクセス権（2 段階認証など）を守ってください。
-- 署名は「同じ作者の物であること」までの保証で、**プラグインの中身の安全は保証しません**。
-
-## 索引に載せる
-
-GRAPHY-Next の「見つける」一覧に出すには、公式の索引リポジトリ
-[`tatsunidas/graphy-next-plugin-index`](https://github.com/tatsunidas/graphy-next-plugin-index) の `index.json` に 1 行足す Pull Request を出します
-（申請の手順と検査の内容は、そのリポジトリの README を参照）。載っていなくても、`owner/repo` を直接入力すれば導入できます。
-
-**索引に載っていることは、安全の保証ではありません。** 導入のたびに署名と中身が検査され、同意画面が出ます。
-
-## サーフェス（`contributes`）と `host`
-
-| サーフェス | 出る場所 | `host` の主なプロパティ |
-|---|---|---|
-| `viewer2d.menu` | 2D Viewer の **Plug-ins** メニュー | `actions`（`invert()` / `rotate90()` / `fit()` / `setWindowLevel()` …）<br>`getTargets()` / `getViewState()` / `getPixelData()` / `showOverlay()` / `clearOverlay()` / `saveDerivedSeries()` / `getRois()` / `getRoiMeta()` / `setRoiMeta()` / `subscribeRois()`（**0.1.9 以降**）<br>`saveStructuredReport()` / `loadStore()` / `saveStore()` / `deleteStore()`（**0.1.12 以降**）<br>`goTo()` / `selectRoi()`（**0.1.13 以降**）<br>`loadVolume()` / `estimateVolume()` / `registerVolumes()` / `resampleVolume()`（**0.2.0 以降**） |
-| `viewer2d.menu.analysis` | 2D Viewer の **解析**メニュー（**0.2.1 以降**） | `viewer2d.menu` と**完全に同じ**。違うのは出る場所だけ。本体機能と並ぶので、**本体が区切り線と「（プラグイン）」の印を付ける** — 名前に「プラグイン」と入れないこと（二重に出る） |
-| `mainscreen.menu` | MainScreen の Plug-Ins メニュー | `selectedStudyUid`（選択中スタディ UID） |
-
-`getTargets()` は操作対象タイル（選択→無ければ全）の
-`{ tileId, studyUid, seriesUid, seriesLabel, imageId, sliceIndex, sliceCount, c, t, modality }` を、
-`getViewState(tileId?)` は `{ windowCenter, windowWidth, unit, colormap, invert, flipH, flipV, rotation, zoom, pan }`
-を返す。**呼ぶたびに現在値を読む**ので、活性化時のスナップショットを持ち回らないこと。
-使う場合は `engines.graphy` を `">=0.1.9"` に上げる（古い本体には導入されなくなる＝意図した挙動）。
-
-`getPixelData(tileId?, opts?)` は `Promise` で
-`{ tileId, imageId, sliceIndex, rows, cols, data, unit, spacing }` を返す。`data` は
-`Float32Array`（row-major・`data[y * cols + x]`）の**校正済み画素**＝CT なら HU で、
-**表示 W/L は掛かっていない**（W/L や LUT を変えても値は不変）。カラー画像は輝度で `unit="raw"`。
-**1 回 1 スライス**（`opts.sliceIndex` で指定。既定は表示中スライス、範囲外は `null`）。
-画素を読むなら `permissions` に `"read-pixels"` を宣言する（同意画面に出る。現状強制ではない）。
-
-`showOverlay(tileId?, { data, rows, cols, window?, colormap?, opacity? })` は処理結果を
-**表示中スライスに重ねて見せる**。渡すのは値だけで、色付けは本体がする（`colormap` に本体の LUT 名、
-例 `"Hot_Iron"`）。**`NaN` は透明**なのでマスクをそのまま渡せる。格子が現在スライスと不一致なら `false`。
-オーバーレイは出したスライスに紐付き（他スライスでは隠れる）、本体が画像左下に
-`プラグイン: <名前>` のラベルを出す。`clearOverlay(tileId?)` で消える。
-`showOverlay()` は**表示だけ**。残したいときは次の保存を使う。
-
-`saveDerivedSeries(tileId?, { seriesDescription, frames: [{ sliceIndex, data }], rows, cols, unit?, derivationDescription? })`
-は処理結果を**派生シリーズとして保存**する（standalone はこの PC の保管庫、web は接続中の PACS）。
-**本体が必ず確認ダイアログを出す**ので、プラグインが黙って保存することはできない（拒否されると
-`{ ok: false, cancelled: true }`）。幾何は本体が元シリーズから引き継ぐため、`frames` は
-「どの元スライスに対応するか」（`sliceIndex`）だけを申告する。画素は 16bit ＋ Rescale で保存され、
-**`NaN`（データ無し）を含むなら `background` が必須**（未指定は拒否。CT のマスクなら空気の `-1000`
-が素直で、指定値は `PixelPaddingValue` にも書かれる）。保存物には `[Plugin] ` 接頭辞とプラグイン
-id・版が必ず残り、**元シリーズは変更されない**。
-
-`getRois(tileId?)` は**ユーザーが描いた ROI（計測）**の配列を返す（`tileId` 省略時は**対象タイル全部**。
-他の問い合わせ系と違う点に注意）。`subscribeRois(cb)` で編集に追随できる（**差分は渡らない**ので
-通知が来たら読み直す。閉じるときに解除する）。`getRoiMeta()` / `setRoiMeta()` で ROI に自分の属性
-（追跡 ID 等）を付けられる（キーは自動で `plugin.<id>.` 名前空間に入る）。
-
-長径・短径は **2 系統返る**ので、取り違えないこと。ROI メニューの「長径・短径（RECIST）」
-＝`Bidirectional` はユーザーが 2 軸を明示的に引くので `measurements.length` / `shortAxis` を使い、
-楕円・矩形・自由曲線は `measurements.longAxisMm` / `shortAxisMm`（形状から本体が算出＝最遠 2 点と、
-それに直交する広がり）を使う。画素間隔が不明なら算出値は `undefined`（mm は捏造されない）。
-
-**`roiUid` はアプリを再起動しても同じ**（ROI は患者単位で永続化され、同じ `annotationUID` で
-復元される）。時系列追跡の鍵に使える。`setRoiMeta()` の属性も一緒に保存される。
-削除された ROI は復活しないので、`getRois()` に現れない `roiUid` は消えたものとして扱う。
-`zScope === "all"` の ROI は `sliceIndex` が「いま見ているスライス」を指すだけなので、計測記録では弾く。
-ROI の**書き込みはできない**（読影医の計測をプラグインが書き換えられないようにしてある）。
-
-共通: `pluginId` / `t(key)`（i18n）/ `notify(msg)` / `runBackend(payload?)`（backend 面がある場合）。
-型は `graphy-plugin.d.ts` を参照（`ui.js` 先頭の `/// <reference ...>` + `// @ts-check` で補完が効く）。
-
-## 配布と信頼
-
-- 配布は **GitHub Release のビルド済み zip 資産**（直下に `plugin.json`）。ソース tarball ではない。
-- `.sha256` を添付すると、マネージャが取得時に完全性を検証する（推奨。無いと利用者は「承知のうえで導入」の確認が必要になる）。
-- 署名（minisign）は上の「署名」。信頼の表示は、当社の公式鍵で署名されたものが「公式」、それ以外は初回に確認画面が出る。
-- private リポジトリのプラグインは、マネージャ側の GitHub トークン設定（`graphy.plugins.github-token`）で取得できる。
-
-## 参考
-
-- GRAPHY-Next 本体: <https://github.com/tatsunidas/GRAPHY-Next>
-- 型定義: `graphy-plugin.d.ts`（`host` の全 API。エディタで補完が効く）
+node --test                       # 画面側
+python -m pytest python           # 計算機側（numpy scipy pydicom nibabel pytest。向きの検査には SimpleITK と dcm2niix）
+node scripts/embed.mjs            # python/ich_compute.py を変えたら ui.js へ写す
+python python/eval_mira.py -h     # 正解マスクつきのデータで確かめる（データは各自で取得。同梱しない）
+```
