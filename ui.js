@@ -19,9 +19,9 @@
 export const PLUGIN_NAME = "脳出血 CT セグメンテーション";
 
 export const CLASSES = [
-  { value: 1, key: "ICH", name: "脳内出血（ICH）", color: [230, 80, 70] },
-  { value: 2, key: "IVH", name: "脳室内出血（IVH）", color: [235, 205, 60] },
-  { value: 3, key: "PHE", name: "血腫周囲浮腫（PHE）", color: [70, 130, 235] },
+  { value: 1, key: "ICH", name: "脳内出血（ICH）", nameEn: "Intracerebral hemorrhage (ICH)", color: [230, 80, 70] },
+  { value: 2, key: "IVH", name: "脳室内出血（IVH）", nameEn: "Intraventricular hemorrhage (IVH)", color: [235, 205, 60] },
+  { value: 3, key: "PHE", name: "血腫周囲浮腫（PHE）", nameEn: "Perihematomal edema (PHE)", color: [70, 130, 235] },
 ];
 
 /** 論文の外部検証 183 例。体積差はモデル − 正解（mL）。 */
@@ -31,11 +31,200 @@ export const PAPER = {
   PHE: { dice: "0.53", icc: "0.80", bias: 11.15, loa: [-17.88, 40.18] },
 };
 
-export const RESEARCH_NOTE = "研究用です。診断には使わないでください。結果には見逃し・過大評価・取り違えが含まれます。必ず画像で確かめてください。";
-export const LICENSE_NOTE =
-  "このプラグインが取得して使うモデル（IIPS、Wu ら 2026）は、プラグインのコードとはライセンスが別です。" +
-  "配布元のリポジトリは CC BY-NC 4.0（非営利のみ）で、重みへの適用は明記されていません。著者は研究目的に限るとしています。" +
-  "営利目的で使うには、著者の許諾が必要になる可能性があります。";
+// ---------------------------------------------------------------------------
+// 画面の文（本体の表示言語が ja なら日本語、それ以外は英語）
+// ---------------------------------------------------------------------------
+export const MESSAGES = {
+  ja: {
+    name: PLUGIN_NAME,
+    windowTitle: "脳出血 CT",
+    research: "研究用です。診断には使わないでください。結果には見逃し・過大評価・取り違えが含まれます。必ず画像で確かめてください。",
+    license:
+      "このプラグインが取得して使うモデル（IIPS、Wu ら 2026）は、プラグインのコードとはライセンスが別です。" +
+      "配布元のリポジトリは CC BY-NC 4.0（非営利のみ）で、重みへの適用は明記されていません。著者は研究目的に限るとしています。" +
+      "営利目的で使うには、著者の許諾が必要になる可能性があります。",
+    licenseTitle: "モデルのライセンス（非営利の研究目的）",
+    source: "配布元: ",
+    ack: "ライセンスを確認し、非営利の研究目的で使います",
+    aboutTitle: "使い方と制限",
+    about:
+      "「実行」で、匿名化したこのシリーズを計算機へ送ります（送り先は次の画面に出ます）。初回は計算機が約 3.4 GB のモデルを取得します。" +
+      "単純（非造影）の頭部 CT の軸位断が対象です。学習データのスライス厚は 3〜6.7 mm で、それより薄い画像は確かめられていません。" +
+      "小児、外傷など他の原因の出血、急性期以外も確かめられていません。",
+    target: (label, modality, n, isCt) => `対象: ${label}（${modality}・${n} 枚）${isCt ? "" : " — CT のシリーズだけに使えます"}`,
+    run: "実行", retry: "もう一度実行", view: "画像を見る",
+    viewHint: "この窓を最小化します。画面左下の札で戻ります。",
+    selectTile: "画像のタイルを選んでから開いてください",
+    oldHost: "この GRAPHY-Next では使えません（本体を新しい版に更新してください）",
+    stages: {
+      check: "シリーズの並びを確かめています…",
+      prepare: "同意と計算機の準備を待っています…",
+      upload: "画像を計算機へ送っています…",
+      packages: "計算機で必要なものを確かめています…",
+      weights: (pct) => `モデルを取得しています… ${pct}%（初回だけ）`,
+      preprocess: "画像を整えています…",
+      infer: "推論しています…",
+      fetch: "結果を受け取っています…",
+      measure: "体積を測っています…",
+    },
+    elapsed: (t) => `経過 ${t}（目安: Colab の GPU T4 で 2〜5 分、初回は 1〜2 分追加。この PC の CPU は数十分）`,
+    done: (sec, device) => `できました（${sec} 秒・${device}）`,
+    cancelled: "取り消しました",
+    failed: (m) => `失敗: ${m}`,
+    closeGuard: "計算の途中です。閉じると結果を受け取れません。",
+    head: ["分類", "体積 mL", "平均 HU"],
+    jumpHint: "この分類が最も多いスライスへ移動",
+    noJump: "表示中の並びと対応がとれないため、移動できません",
+    blood: (v) => `出血の合計（ICH＋IVH）: ${v} mL`,
+    ratio: (v) => `PHE ÷ ICH: ${v ?? "—（ICH が 0 mL）"}`,
+    phe: "PHE は正解より大きめに出る傾向があります。",
+    paperTitle: "論文の外部検証（モデル − 正解）",
+    paper: (dice, bias) => `Dice ${dice}・体積差 ${bias} mL`,
+    paperNote: "小脳・脳幹の PHE は一致が低くなります。ICH と IVH が接する所は、専門家でも境界が分かれます。",
+    tilted: (deg, mm) => `ガントリーの傾き ${deg}° を補正してから推論しました（面内のずれ最大 ${mm} mm）。傾いた画像の精度は論文で確かめられていません。`,
+    notTilted: "ガントリーの傾きはありません。",
+    none: "出血・浮腫は見つかりませんでした（見逃しがありえます）。",
+    save: (kind) => `${kind} で保存`,
+    saved: (kind, where) => `${kind} を保存しました（${where}）。`,
+    saveCancelled: "保存を取り消しました",
+    saveFailed: (kind, e) => `${kind} の保存に失敗しました: ${e}`,
+    roiFailed: (e) => `ROI マネージャに読み込めませんでした: ${e}`,
+    ctOnly: "CT のシリーズだけに使えます",
+    uneven: (m) => `スライスの間隔が揃っていないので使えません（${m}）`,
+    unreadable: (m) => `ボリュームを読めませんでした（${m}）`,
+    notVolume: "このシリーズはボリュームとして読めません（間隔が揃っていない、または位置の情報が無い可能性があります）",
+    noResult: "結果が返りませんでした",
+    badResult: (m) => `結果を読めませんでした（${m}）`,
+    badLabels: "結果のラベルが 0〜3 の範囲にありません",
+    gridMismatch: "結果の位置が元の画像と合いません",
+    licenseHint: "利用者が「解析」メニューからこのプラグインを開き、モデルのライセンスを確認してください",
+    toolNote: "研究用。診断には使わない。PHE は大きめに出る傾向がある。",
+    errors: {
+      "permission-denied": "このプラグインに外部の計算機を使う許可がありません",
+      "no-endpoint": "環境設定 ＞ 外部の計算機 で計算機を登録してください",
+      "colab-signin-required": "環境設定 ＞ 外部の計算機 で Google にログインしてください",
+      "t4-not-available": "いまのプランでは Colab の GPU T4 が使えません。環境設定 ＞ 外部の計算機 で別の種類を登録してください",
+      "colab-not-configured": "このアプリには Colab に接続するための設定がありません。Jupyter Server を登録してください",
+      "local-unavailable": "この PC で実行する環境（Python・jupyter_server・ipykernel）がそろっていません",
+      "operation-4": "Google 側が時間内にランタイムを用意できませんでした。もう一度実行してください",
+      "create-timeout": "ランタイムの確保が時間切れになりました。もう一度実行してください",
+      "gpu-unavailable": "いま Colab の GPU に空きがありません。時間をおいてもう一度実行してください",
+      "too-many-runtimes": "Colab のランタイムが上限に達しています。使っていないランタイムを解放してください",
+      "quota-exceeded": "Colab の利用枠の上限に達しています。時間をおいてください",
+      "no-gpu": "この計算機には使える GPU がありません",
+      "too-few-slices": "スライスが足りません（8 枚以上が必要です）",
+      "not-applicable": "CT のシリーズだけに使えます",
+      "multiframe": "マルチフレームの DICOM には対応していません",
+      "no-geometry": "患者座標（間隔・位置・向き）の無い画像があります",
+      "mixed-geometry": "向きや大きさの違う画像が混ざっています",
+      "duplicate-positions": "同じ位置のスライスが 2 枚以上あります",
+      "uneven-spacing": "スライスの間隔が揃っていません",
+      "not-axial": "軸位断（アキシャル）のシリーズだけに使えます",
+      "orientation": "面内が 90 度回った向きの画像には対応していません",
+      "bad-output": "モデルの出力が想定と違うため、止めました",
+      "weights-mismatch": "取得したモデルが固定した内容と違うため、止めました。配布元が差し替えられた可能性があります",
+      "weights-incomplete": "取得したモデルに足りないファイルがあります",
+      "missing-packages": "この計算機に足りないものがあります。次のコマンドで入れてください",
+      "nnunet-failed": "推論に失敗しました",
+    },
+  },
+  en: {
+    name: "ICH CT Segmentation",
+    windowTitle: "ICH CT",
+    research: "For research use only. Do not use for diagnosis. Results can miss, overestimate or mislabel findings. Always check them on the images.",
+    license:
+      "The model this plugin downloads and runs (IIPS, Wu et al. 2026) is licensed separately from the plugin code. " +
+      "The distributor's repository is CC BY-NC 4.0 (non-commercial only); whether it covers the weights is not stated. The authors limit it to research. " +
+      "Commercial use may require the authors' permission.",
+    licenseTitle: "Model license (non-commercial research)",
+    source: "Source: ",
+    ack: "I have read the license and will use the model for non-commercial research",
+    aboutTitle: "How it works and limitations",
+    about:
+      "Run sends an anonymized copy of this series to a compute target (shown on the next screen). On first use the target downloads a model of about 3.4 GB. " +
+      "Intended for axial non-contrast head CT. Training slice thickness was 3 to 6.7 mm; thinner images have not been verified. " +
+      "Children, traumatic and other causes of hemorrhage, and non-acute cases have not been verified either.",
+    target: (label, modality, n, isCt) => `Series: ${label} (${modality}, ${n} images)${isCt ? "" : " — works with CT series only"}`,
+    run: "Run", retry: "Run again", view: "Show images",
+    viewHint: "Minimizes this window. Use the tab at the bottom left to bring it back.",
+    selectTile: "Select an image tile first",
+    oldHost: "not available in this GRAPHY-Next (please update the application)",
+    stages: {
+      check: "Checking the series geometry…",
+      prepare: "Waiting for consent and the compute target…",
+      upload: "Sending the images…",
+      packages: "Checking requirements on the compute target…",
+      weights: (pct) => `Downloading the model… ${pct}% (first time only)`,
+      preprocess: "Preparing the images…",
+      infer: "Running inference…",
+      fetch: "Receiving the result…",
+      measure: "Measuring volumes…",
+    },
+    elapsed: (t) => `Elapsed ${t} (typically 2–5 min on a Colab T4 GPU, 1–2 min more the first time; tens of minutes on this PC's CPU)`,
+    done: (sec, device) => `Done (${sec} s, ${device})`,
+    cancelled: "Cancelled",
+    failed: (m) => `Failed: ${m}`,
+    closeGuard: "A computation is running. If you close this window the result will be lost.",
+    head: ["Class", "Volume mL", "Mean HU"],
+    jumpHint: "Go to the slice with most of this class",
+    noJump: "Cannot move: the displayed stack does not match the volume",
+    blood: (v) => `Total blood (ICH + IVH): ${v} mL`,
+    ratio: (v) => `PHE / ICH: ${v ?? "— (ICH is 0 mL)"}`,
+    phe: "PHE tends to be overestimated.",
+    paperTitle: "External test in the paper (model − reference)",
+    paper: (dice, bias) => `Dice ${dice}; volume difference ${bias} mL`,
+    paperNote: "Agreement for PHE is low in the cerebellum and brainstem. Where ICH meets IVH, experts also disagree on the boundary.",
+    tilted: (deg, mm) => `Gantry tilt of ${deg}° was corrected before inference (maximum in-plane shift ${mm} mm). The paper did not verify accuracy on tilted scans.`,
+    notTilted: "No gantry tilt.",
+    none: "No hemorrhage or edema was found (findings can be missed).",
+    save: (kind) => `Save ${kind}`,
+    saved: (kind, where) => `${kind} saved (${where}).`,
+    saveCancelled: "Save cancelled",
+    saveFailed: (kind, e) => `Could not save ${kind}: ${e}`,
+    roiFailed: (e) => `Could not load into the ROI manager: ${e}`,
+    ctOnly: "This works with CT series only",
+    uneven: (m) => `Slice spacing is not even, so this series cannot be used (${m})`,
+    unreadable: (m) => `Could not read the volume (${m})`,
+    notVolume: "This series cannot be read as a volume (uneven spacing or missing position information)",
+    noResult: "No result was returned",
+    badResult: (m) => `Could not read the result (${m})`,
+    badLabels: "Result labels are outside 0 to 3",
+    gridMismatch: "The result does not align with the original images",
+    licenseHint: "Ask the user to open this plugin from the Analysis menu and confirm the model license",
+    toolNote: "Research use only, not for diagnosis. PHE tends to be overestimated.",
+    errors: {
+      "permission-denied": "This plugin is not allowed to use external compute",
+      "no-endpoint": "Register a compute target in Settings > Compute",
+      "colab-signin-required": "Sign in with Google in Settings > Compute",
+      "t4-not-available": "Your plan cannot use a Colab T4 GPU. Register another type in Settings > Compute",
+      "colab-not-configured": "This application has no Colab configuration. Register a Jupyter Server instead",
+      "local-unavailable": "This PC lacks the environment to run it (Python, jupyter_server, ipykernel)",
+      "operation-4": "Google did not provide a runtime in time. Please run again",
+      "create-timeout": "Allocating the runtime timed out. Please run again",
+      "gpu-unavailable": "No Colab GPU is available right now. Try again later",
+      "too-many-runtimes": "You have reached the Colab runtime limit. Release a runtime you are not using",
+      "quota-exceeded": "You have reached the Colab usage limit. Try again later",
+      "no-gpu": "The compute target has no usable GPU",
+      "too-few-slices": "Not enough slices (at least 8 are required)",
+      "not-applicable": "This works with CT series only",
+      "multiframe": "Multi-frame DICOM is not supported",
+      "no-geometry": "Some images have no patient geometry (spacing, position, orientation)",
+      "mixed-geometry": "Images with different orientation or size are mixed",
+      "duplicate-positions": "Two or more slices are at the same position",
+      "uneven-spacing": "Slice spacing is not even",
+      "not-axial": "This works with axial series only",
+      "orientation": "Images rotated by 90 degrees in plane are not supported",
+      "bad-output": "Stopped because the model output was not as expected",
+      "weights-mismatch": "Stopped because the downloaded model differs from the pinned one. The distributor may have replaced it",
+      "weights-incomplete": "The downloaded model is missing files",
+      "missing-packages": "The compute target is missing packages. Install them with this command",
+      "nnunet-failed": "Inference failed",
+    },
+  },
+};
+
+export const langOf = (host) => (String(host?.locale ?? "en").toLowerCase().startsWith("ja") ? "ja" : "en");
+
 export const LICENSE_URL = "https://github.com/llgneuroresearch/IIPS-Docker";
 const LICENSE_KEY = "vis-ich-ct.license-acknowledged.v1";
 
@@ -557,16 +746,19 @@ export function stackOrientation(first, stackCount, vol) {
   return null;
 }
 
-/** ICH・IVH があればその画素が最も多い k。無ければ前景が最も多い k。前景が無ければ null。 */
-export function peakSlice(data, dims) {
+/**
+ * ICH・IVH があればその画素が最も多い k。無ければ前景が最も多い k。前景が無ければ null。
+ * value を渡すと、その分類の画素が最も多い k。
+ */
+export function peakSlice(data, dims, value) {
   const [nx, ny, nz] = dims;
   const nxy = nx * ny;
   let best = null, bestScore = [0, 0];
   for (let k = 0; k < nz; k++) {
     let blood = 0, any = 0;
     for (let p = k * nxy; p < (k + 1) * nxy; p++) {
-      if (data[p] === 1 || data[p] === 2) blood++;
-      if (data[p] !== 0) any++;
+      if (value === undefined ? data[p] === 1 || data[p] === 2 : data[p] === value) blood++;
+      if (value === undefined && data[p] !== 0) any++;
     }
     if (blood > bestScore[0] || (blood === bestScore[0] && any > bestScore[1])) { best = k; bestScore = [blood, any]; }
   }
@@ -599,9 +791,9 @@ export function summarize(h66) {
 const fmt = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "");
 const signed = (v) => (v > 0 ? "+" : "") + v.toFixed(2);
 
-export function paperText(key) {
+export function paperText(key, lang = "ja") {
   const p = PAPER[key];
-  return `Dice ${p.dice}・体積差 ${signed(p.bias)} [${signed(p.loa[0])}, ${signed(p.loa[1])}] mL`;
+  return MESSAGES[lang].paper(p.dice, `${signed(p.bias)} [${signed(p.loa[0])}, ${signed(p.loa[1])}]`);
 }
 
 export function toCsv(summary, meta) {
@@ -628,28 +820,50 @@ export function srGroups(summary, target) {
 }
 
 /** 失敗の理由を利用者向けの文にする。 */
-export function explain(code) {
-  const table = {
-    "permission-denied": "このプラグインに外部の計算機を使う許可がありません",
-    "no-endpoint": "環境設定 ＞ 外部の計算機 で計算機を登録してください",
-    "colab-signin-required": "環境設定 ＞ 外部の計算機 で Google にログインしてください",
-    "t4-not-available": "いまのプランでは Colab の GPU T4 が使えません。環境設定 ＞ 外部の計算機 で別の種類を登録してください",
-    "colab-not-configured": "このアプリには Colab に接続するための設定がありません。Jupyter Server を登録してください",
-    "local-unavailable": "この PC で実行する環境（Python・jupyter_server・ipykernel）がそろっていません",
-  };
-  return table[code] ? `${table[code]}（${code}）` : String(code);
+export function explain(code, lang = "ja") {
+  const text = MESSAGES[lang].errors[code];
+  if (!text) return String(code);
+  return lang === "ja" ? `${text}（${code}）` : `${text} (${code})`;
+}
+
+/** 計算機の Python が出した失敗（「コード: 日本語の説明」の形）を、表示言語の文にする。 */
+export function explainRemote(name, value, lang = "ja") {
+  const m = /^([a-z0-9-]+): ([\s\S]*)$/.exec(String(value ?? ""));
+  if (!m || !MESSAGES[lang].errors[m[1]]) return `${name}: ${value}`;
+  const [, code, detail] = m;
+  const text = explain(code, lang);
+  if (code === "missing-packages") return `${text}\n${detail.slice(detail.indexOf(": ") + 2)}`;
+  // 日本語なら計算機の文をそのまま（大きさや許容値などの数値が入っている）
+  if (lang === "ja") return `${detail}（${code}）`;
+  return code === "nnunet-failed" ? `${text}\n${detail}` : text;
+}
+
+/** 計算機の進み具合（本体の割合と段階名）を、画面の段階にする。 */
+export function stageOf(progress, message) {
+  if (message === "upload" || message === "start") return { key: message === "upload" ? "upload" : "packages" };
+  if (message === "setup") return { key: "packages" };
+  if (message === "packages") return { key: "weights", pct: 0 };
+  if (message === "weights") {
+    // 本体は計算機の割合 p を 0.2 + 0.75p にする。重みの取得は p = 0.15〜0.5
+    const f = ((progress - 0.2) / 0.75 - 0.15) / 0.35;
+    return f >= 0.999 ? { key: "preprocess" } : { key: "weights", pct: Math.max(0, Math.round(f * 100)) };
+  }
+  if (message === "prepared") return { key: "infer" };
+  if (message === "inferred" || message === "download" || message === "done") return { key: "fetch" };
+  return null;
 }
 
 /** 本体のボリューム読み込みが使えるシリーズか確かめる。使えなければ理由の文。 */
 export async function loadTargetVolume(host, target) {
+  const M = MESSAGES[langOf(host)];
   let vol = null;
   try {
     vol = await host.loadVolume({ studyUid: target.studyUid, seriesUid: target.seriesUid });
   } catch (e) {
     const m = String(/** @type {any} */ (e)?.message ?? e);
-    return { ok: false, error: /not evenly spaced/.test(m) ? `スライスの間隔が揃っていないので使えません（${m}）` : `ボリュームを読めませんでした（${m}）` };
+    return { ok: false, error: /not evenly spaced/.test(m) ? M.uneven(m) : M.unreadable(m) };
   }
-  if (!vol) return { ok: false, error: "このシリーズはボリュームとして読めません（間隔が揃っていない、または位置の情報が無い可能性があります）" };
+  if (!vol) return { ok: false, error: M.notVolume };
   return { ok: true, vol };
 }
 
@@ -658,34 +872,36 @@ export async function loadTargetVolume(host, target) {
  * @returns {Promise<any>} 成功は {ok:true, summary, labels, vol, run}。失敗は {ok:false, error, cancelled?, detail?}
  */
 export async function analyze(host, target, opts = {}) {
-  const say = opts.onStatus ?? (() => {});
-  if (String(target.modality).toUpperCase() !== "CT") return { ok: false, error: "CT のシリーズだけに使えます" };
-  say("シリーズの並びを確かめています…");
+  const say = opts.onStage ?? (() => {});
+  const lang = langOf(host);
+  const M = MESSAGES[lang];
+  if (String(target.modality).toUpperCase() !== "CT") return { ok: false, error: M.ctOnly };
+  say({ key: "check" });
   const loaded = await loadTargetVolume(host, target);
   if (!loaded.ok) return loaded;
   const vol = loaded.vol;
-  say("送っています…");
+  say({ key: "prepare" });
   const r = await host.compute.runJob({
     inputs: [{ studyUid: target.studyUid, seriesUid: target.seriesUid, format: "dicom-zip" }],
     script: buildScript(),
     timeoutSec: 3 * 3600,
-  }, { onProgress: (p, m) => say(`${Math.round(p * 100)}% ${m ?? ""}`) });
-  if (!r.ok) return { ok: false, error: explain(r.error), code: r.error, cancelled: !!r.cancelled };
-  if (r.status !== "ok") return { ok: false, error: `${r.errorName}: ${r.errorValue}`, code: r.errorValue, detail: r.stderr };
+  }, { onProgress: (p, m) => { const st = stageOf(p, m); if (st) say(st); } });
+  if (!r.ok) return { ok: false, error: explain(r.error, lang), code: r.error, cancelled: !!r.cancelled };
+  if (r.status !== "ok") return { ok: false, error: explainRemote(r.errorName, r.errorValue, lang), code: r.errorValue, detail: r.stderr };
   const [lj, ln] = await Promise.all([r.readFile("labels.json"), r.readFile("labels.npy")]);
-  if (!lj || !ln) return { ok: false, error: "結果が返りませんでした" };
+  if (!lj || !ln) return { ok: false, error: M.noResult };
   let run, npy;
   try {
     run = JSON.parse(new TextDecoder().decode(lj));
     npy = parseNpy(ln);
   } catch (e) {
-    return { ok: false, error: `結果を読めませんでした（${String(/** @type {any} */ (e)?.message ?? e)}）` };
+    return { ok: false, error: M.badResult(String(/** @type {any} */ (e)?.message ?? e)) };
   }
-  if (!checkLabels(npy.data)) return { ok: false, error: "結果のラベルが 0〜3 の範囲にありません" };
+  if (!checkLabels(npy.data)) return { ok: false, error: M.badLabels };
   const mapped = mapSlices(run.geometry, npy.shape, vol);
-  if (!mapped.ok) return { ok: false, error: mapped.error };
+  if (!mapped.ok) return { ok: false, error: `${M.gridMismatch} (${mapped.error})` };
   const labels = reorderLabels(npy.data, mapped.kMap, vol.dims[0] * vol.dims[1]);
-  say("測っています…");
+  say({ key: "measure" });
   const h66 = host.measureLabels({ data: labels, dims: vol.dims, indexToWorld: vol.indexToWorld }, vol, { labels: CLASSES.map((c) => c.value) });
   return { ok: true, summary: summarize(h66), labels, vol, run };
 }
@@ -720,9 +936,9 @@ export function licenseAcknowledged(storage = globalThis.localStorage) {
   try { return storage?.getItem(LICENSE_KEY) === "1"; } catch { return false; }
 }
 
-/** 3 分類を合わせた体積が最も大きいスライスへ移動する。並びの向きが分からなければ移動しない。 */
-export async function jumpToPeak(host, target, result) {
-  const k = peakSlice(result.labels, result.vol.dims);
+/** 出血が最も多いスライス（value を渡すと、その分類が最も多いスライス）へ移動する。並びの向きが分からなければ移動しない。 */
+export async function jumpToPeak(host, target, result, value) {
+  const k = peakSlice(result.labels, result.vol.dims, value);
   if (k === null || !host.goTo || !host.getPixelData) return null;
   const first = await host.getPixelData(target.tileId, { sliceIndex: 0 });
   const orient = stackOrientation(first, target.sliceCount, result.vol);
@@ -736,7 +952,7 @@ export async function toolRun(host) {
   const target = (host.getTargets?.() ?? []).find((t) => t.kind === "image");
   if (!target) return { ok: false, reason: "no-image" };
   if (!licenseAcknowledged()) {
-    return { ok: false, reason: "license-not-acknowledged", hint: "利用者が「解析」メニューからこのプラグインを開き、モデルのライセンスを確認してください" };
+    return { ok: false, reason: "license-not-acknowledged", hint: MESSAGES[langOf(host)].licenseHint };
   }
   const result = await analyze(host, target);
   // 本体は外部の AI へ返す結果から error を落とす（自由な文章に患者名が入り得る）。返すのは短いコードだけ
@@ -753,7 +969,7 @@ export async function toolRun(host) {
     bloodMl: r1(s.bloodMl),
     tiltDeg: r1(result.run.tilt.degrees),
     shown: !!shown?.ok,
-    note: "研究用。診断には使わない。PHE は大きめに出る傾向がある。",
+    note: MESSAGES[langOf(host)].toolNote,
   };
 }
 
@@ -778,12 +994,16 @@ export const aiTools = {
 // 画面
 // ---------------------------------------------------------------------------
 
+const mmss = (ms) => { const t = Math.floor(ms / 1000); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+
 /** @param {any} host */
 export async function activate(host) {
+  const lang = langOf(host);
+  const M = MESSAGES[lang];
   const target = (host.getTargets?.() ?? []).find((t) => t.kind === "image");
-  if (!target) { host.notify(`${PLUGIN_NAME}: 画像のタイルを選んでから開いてください`); return; }
-  if (typeof host.measureLabels !== "function") { host.notify(`${PLUGIN_NAME}: この GRAPHY-Next では使えません（本体を新しい版に更新してください）`); return; }
-  const win = host.openWindow({ title: `${PLUGIN_NAME}（研究用）`, width: 760, height: 760 });
+  if (!target) { host.notify(`${M.name}: ${M.selectTile}`); return; }
+  if (typeof host.measureLabels !== "function") { host.notify(`${M.name}: ${M.oldHost}`); return; }
+  const win = host.openWindow({ title: M.windowTitle, width: 460, height: 600 });
   const root = win.container;
   root.style.cssText = "font: 13px system-ui, sans-serif; padding: 12px; overflow: auto; display: flex; flex-direction: column; gap: 8px;";
   /** @type {Record<string, any>} */
@@ -800,40 +1020,59 @@ export async function activate(host) {
   };
   const note = "font-size: 12px; opacity: 0.85"; // 本体の窓の文字色を引き継ぐ（窓は暗色）
   const warnBox = "font-size: 12px; color: #6b3a00; background: #fdf0e3; border: 1px solid #e0b884; border-radius: 4px; padding: 4px 8px";
+  const summaryStyle = "cursor: pointer; font-size: 12px";
+  const fold = (testid, title, open, ...kids) =>
+    el("details", { testid, open }, el("summary", { textContent: title, style: summaryStyle }), ...kids);
   const isCt = String(target.modality).toUpperCase() === "CT";
   const ack = el("input", { type: "checkbox", testid: "ich-license-ack", checked: licenseAcknowledged() });
-  const runBtn = el("button", { textContent: "実行", testid: "ich-run" });
+  const runBtn = el("button", { textContent: M.run, testid: "ich-run" });
+  const viewBtn = el("button", { textContent: M.view, testid: "ich-view", title: M.viewHint });
+  viewBtn.addEventListener("click", () => win.minimize?.());
   const status = el("div", { testid: "ich-status", style: "min-height: 1.2em; white-space: pre-wrap" });
   const saveRow = el("div", { style: "display: none; gap: 6px; flex-wrap: wrap" });
   const saved = el("div", { testid: "ich-result" });
   const table = el("div", { testid: "ich-table" });
-  const refreshRun = () => { runBtn.disabled = state.phase === "running" || !isCt || !ack.checked; };
+  const licenseBox = fold("ich-license", M.licenseTitle, !ack.checked,
+    el("div", { style: note }, `${M.license} ${M.source}${LICENSE_URL}`));
+  const refreshRun = () => {
+    runBtn.disabled = state.phase === "running" || !isCt || !ack.checked;
+    runBtn.style.cssText = "font-size: 14px; font-weight: 600; padding: 6px 28px; border: 0; border-radius: 4px; background: #2f6fd6; color: #fff; " +
+      (runBtn.disabled ? "opacity: 0.45; cursor: default" : "cursor: pointer");
+  };
   ack.addEventListener("change", () => {
     try { localStorage.setItem(LICENSE_KEY, ack.checked ? "1" : "0"); } catch { /* 覚えられないだけ */ }
+    licenseBox.open = !ack.checked;
     refreshRun();
   });
   root.append(
-    el("div", { testid: "ich-research-only", textContent: RESEARCH_NOTE, style: warnBox }),
-    el("div", {}, `対象: ${target.seriesLabel}（${target.modality}・${target.sliceCount} 枚）${isCt ? "" : " — CT のシリーズだけに使えます"}`),
-    el("div", { style: note }, LICENSE_NOTE + " 配布元: " + LICENSE_URL),
-    el("label", { style: "display: flex; gap: 6px; align-items: center" }, ack, "上の内容を確認し、非営利の研究目的で使います"),
-    el("div", {}, runBtn),
-    el("div", { style: note },
-      "「実行」で、匿名化したこのシリーズを計算機へ送ります（送り先は次の画面に出ます）。初回は計算機が約 3.4 GB のモデルを取得します。" +
-      "単純（非造影）の頭部 CT の軸位断が対象です。学習データのスライス厚は 3〜6.7 mm で、それより薄い画像は確かめられていません。" +
-      "小児、外傷など他の原因の出血、急性期以外も確かめられていません。"),
+    el("div", { testid: "ich-research-only", textContent: M.research, style: warnBox }),
+    el("div", {}, M.target(target.seriesLabel, target.modality, target.sliceCount, isCt)),
+    licenseBox,
+    el("label", { style: "display: flex; gap: 6px; align-items: center" }, ack, M.ack),
+    fold("ich-about", M.aboutTitle, false, el("div", { style: note }, M.about)),
+    el("div", { style: "display: flex; gap: 8px; align-items: center" }, runBtn, ...(typeof win.minimize === "function" ? [viewBtn] : [])),
     status, table, saveRow, saved,
   );
   refreshRun();
 
-  const setStatus = (t) => { status.textContent = t; };
+  // 進行表示: 段階の文と経過時間
+  let stage = "", started = 0, timer = null;
+  const showStage = () => { status.textContent = `${stage}\n${M.elapsed(mmss(Date.now() - started))}`; };
+  const onStage = (st) => {
+    state.stage = st.key;
+    stage = st.key === "weights" ? M.stages.weights(st.pct) : M.stages[st.key];
+    showStage();
+  };
+  const stopTimer = () => { if (timer !== null) clearInterval(timer); timer = null; };
+  const setStatus = (t) => { stopTimer(); status.textContent = t; };
   const busy = (b) => {
     state.phase = b ? "running" : "idle";
     refreshRun();
     saveRow.querySelectorAll("button").forEach((x) => { /** @type {HTMLButtonElement} */ (x).disabled = b; });
   };
-  win.setCloseGuard?.(() => (state.phase === "running" ? "計算の途中です。閉じると結果を受け取れません。" : null));
+  win.setCloseGuard?.(() => (state.phase === "running" ? M.closeGuard : null));
   win.onClose(async () => {
+    stopTimer();
     if (!state.usedCompute || !host.compute.status) return;
     for (const e of await host.compute.status()) {
       if (e.kind === "colab" && e.runtime?.allocated) state.release = await host.compute.releaseRuntime(e.id, { ask: true });
@@ -843,66 +1082,84 @@ export async function activate(host) {
   runBtn.addEventListener("click", async () => {
     Object.assign(state, { error: undefined, summary: null });
     table.replaceChildren(); saveRow.style.display = "none"; saved.replaceChildren();
+    runBtn.textContent = M.run;
     busy(true);
     state.usedCompute = true;
+    started = Date.now();
+    stopTimer();
+    timer = setInterval(showStage, 1000);
+    const fail = (message) => { state.error = message; setStatus(M.failed(message)); runBtn.textContent = M.retry; };
     try {
       // 前に出した結果は消してから出し直す
       if (host.removeLabelVolume && state.shown?.ok) host.removeLabelVolume(state.shown.segmentationId);
       state.shown = null;
-      const result = await analyze(host, target, { onStatus: setStatus });
+      const result = await analyze(host, target, { onStage });
       if (!result.ok) {
-        state.error = result.error; state.detail = result.detail;
-        setStatus(result.cancelled ? "取り消しました" : `失敗: ${result.error}`);
+        state.detail = result.detail;
+        if (result.cancelled) { state.error = result.error; setStatus(M.cancelled); }
+        else fail(result.error);
         return;
       }
       Object.assign(state, { summary: result.summary, run: result.run });
       renderTable(result);
       renderSaveRow(result);
       state.shown = await showResult(host, target, result);
-      if (state.shown && !state.shown.ok) saved.textContent = `ROI マネージャに読み込めませんでした: ${state.shown.error}`;
+      if (state.shown && !state.shown.ok) saved.textContent = M.roiFailed(state.shown.error);
       state.lastGoTo = await jumpToPeak(host, target, result);
       const run = result.run;
-      setStatus(`できました（${run.stages?.done ?? "?"} 秒・${run.gpu ?? run.device}）`);
+      setStatus(M.done(run.stages?.done ?? "?", run.gpu ?? run.device));
     } catch (e) {
-      state.error = String(/** @type {any} */ (e)?.message ?? e);
-      setStatus(`失敗: ${state.error}`);
+      fail(String(/** @type {any} */ (e)?.message ?? e));
     } finally {
+      stopTimer();
       busy(false);
     }
   });
 
   function renderTable(result) {
     const s = result.summary;
-    const cell = "padding: 3px 8px; border-bottom: 1px solid #d5dbe1; text-align: left";
-    const head = ["分類", "体積 mL", "平均 HU", "論文の外部検証（モデル − 正解）"];
+    const cell = "padding: 3px 8px; border-bottom: 1px solid #555; text-align: left";
     const tilt = result.run.tilt;
+    const nameCell = (r) => {
+      const dot = el("span", { testid: `ich-color-${r.key}`, style: `display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; background: rgb(${r.color.join(",")})` });
+      const go = el("button", { textContent: lang === "ja" ? r.name : r.nameEn, testid: `ich-go-${r.key}`, title: M.jumpHint, disabled: r.voxelCount === 0 });
+      go.style.cssText = "background: none; border: 0; padding: 0; color: inherit; font: inherit; " +
+        (r.voxelCount === 0 ? "opacity: 0.6" : "cursor: pointer; text-decoration: underline");
+      go.addEventListener("click", async () => {
+        const moved = await jumpToPeak(host, target, result, r.value);
+        state.lastGoTo = moved;
+        if (!moved) status.textContent = M.noJump;
+      });
+      return el("td", { style: cell }, dot, go);
+    };
     const lines = [
-      el("table", { style: "border-collapse: collapse; font-size: 12px" },
-        el("tr", {}, ...head.map((h) => el("th", { textContent: h, style: cell }))),
-        ...s.rows.map((r) => el("tr", { testid: `ich-row-${r.key}` },
-          ...[r.name, fmt(r.volumeMl, 2), fmt(r.meanHu), paperText(r.key)].map((v) => el("td", { textContent: v, style: cell }))))),
-      el("div", { testid: "ich-blood", textContent: `出血の合計（ICH＋IVH）: ${fmt(s.bloodMl, 2)} mL` }),
-      el("div", { testid: "ich-ratio", textContent: `PHE ÷ ICH: ${s.pheToIch === null ? "—（ICH が 0 mL）" : fmt(s.pheToIch, 2)}` }),
-      el("div", { style: note, textContent: "PHE は正解より大きめに出る傾向があります（特に小脳・脳幹では一致が低い）。ICH と IVH が接する所は、専門家でも境界が分かれます。" }),
-      el("div", { testid: "ich-tilt", style: note, textContent: tilt.corrected
-        ? `ガントリーの傾き ${fmt(tilt.degrees)}° を補正してから推論しました（面内のずれ最大 ${fmt(tilt.maxShiftMm)} mm）。傾いた画像の精度は論文で確かめられていません。`
-        : "ガントリーの傾きはありません。" }),
+      el("table", { style: "border-collapse: collapse; font-size: 12px; width: 100%" },
+        el("tr", {}, ...M.head.map((h) => el("th", { textContent: h, style: cell }))),
+        ...s.rows.map((r) => el("tr", { testid: `ich-row-${r.key}` }, nameCell(r),
+          ...[fmt(r.volumeMl, 2), fmt(r.meanHu)].map((v) => el("td", { textContent: v, style: cell }))))),
+      el("div", { testid: "ich-blood", textContent: M.blood(fmt(s.bloodMl, 2)) }),
+      el("div", { testid: "ich-ratio", textContent: M.ratio(s.pheToIch === null ? null : fmt(s.pheToIch, 2)) }),
+      el("div", { style: note, textContent: M.phe }),
+      el("div", { testid: "ich-tilt", style: note, textContent: tilt.corrected ? M.tilted(fmt(tilt.degrees), fmt(tilt.maxShiftMm)) : M.notTilted }),
+      fold("ich-paper", M.paperTitle, false,
+        ...s.rows.map((r) => el("div", { style: note, textContent: `${r.key}: ${paperText(r.key, lang)}` })),
+        el("div", { style: note, textContent: M.paperNote })),
     ];
-    if (s.rows.every((r) => r.voxelCount === 0)) lines.unshift(el("div", { testid: "ich-none", textContent: "出血・浮腫は見つかりませんでした（見逃しがありえます）。" }));
+    if (s.rows.every((r) => r.voxelCount === 0)) lines.unshift(el("div", { testid: "ich-none", textContent: M.none }));
     table.replaceChildren(...lines);
   }
 
   function renderSaveRow(result) {
     const { summary, labels, vol, run } = result;
     const present = summary.rows.filter((r) => r.voxelCount > 0);
-    const csv = el("button", { textContent: "CSV で保存", testid: "ich-save-csv" });
+    const csv = el("button", { textContent: M.save("CSV"), testid: "ich-save-csv" });
     const buttons = [csv];
     const said = (kind, res) => {
-      saved.textContent = res.ok ? `${kind} を保存しました（${res.seriesInstanceUid ?? res.filePath}）。` : res.cancelled ? "保存を取り消しました" : `${kind} の保存に失敗しました: ${res.error}`;
+      saved.textContent = res.ok ? M.saved(kind, res.seriesInstanceUid ?? res.filePath) : res.cancelled ? M.saveCancelled : M.saveFailed(kind, res.error);
     };
     if (present.length > 0) {
-      const seg = el("button", { textContent: "SEG で保存", testid: "ich-save-seg" });
-      const sr = el("button", { textContent: "SR で保存", testid: "ich-save-sr" });
+      const seg = el("button", { textContent: M.save("SEG"), testid: "ich-save-seg" });
+      const sr = el("button", { textContent: M.save("SR"), testid: "ich-save-sr" });
       buttons.unshift(seg, sr);
       seg.addEventListener("click", async () => {
         busy(true);
