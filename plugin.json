@@ -1,6 +1,6 @@
 {
   "id": "vis-ich-ct",
-  "name": "脳出血 CT セグメンテーション",
+  "name": "脳出血 CT / ICH Segmentation",
   "version": "0.1.0",
   "engines": { "graphy": ">=0.11.1", "os": ["win32", "darwin", "linux"] },
   "description": "Segment intracerebral hemorrhage, intraventricular hemorrhage and perihematomal edema on non-contrast head CT with the published IIPS nnU-Net model (Wu et al., Radiology Advances 2026) on a GPU such as Google Colab, after gantry-tilt correction. Volumes are measured by GRAPHY-Next; results can be saved as DICOM SEG, SR and CSV. The model is not bundled and is for non-commercial research. Research use only - not a diagnostic device.",
